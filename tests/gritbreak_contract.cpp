@@ -148,6 +148,20 @@ int main() {
     require(std::count(transfer.source.begin(),transfer.source.end(),arcadeStockId)==7500,"transfer stock retained in authored seed");
     ArcadeScore transferScore;transferScore.reset(transfer,true);
     require(transferScore.total>100000&&transferScore.totalBonds[0]>10000&&transferScore.totalBonds[1]>10000&&transferScore.totalBonds[2]>10000,"transfer independent target links");
+    // Tripworks uses the same upper carrier and all finite stock. The
+    // held comparison changes only carrier pin flags, not positions/links.
+    const auto trip=transferWorks(true), tripAgain=transferWorks(true), held=transferWorks(true,true);
+    require(trip.pos.size()==tripAgain.pos.size()&&trip.pos.size()==held.pos.size()&&trip.links.size()==held.links.size(),"tripworks matched control topology");
+    require(trip.source==held.source&&trip.source==tripAgain.source,"tripworks stock identities");
+    require(std::count(trip.source.begin(),trip.source.end(),arcadeStockId)==7500,"tripworks preserves finite stock");
+    require(trip.source.size()==trip.phase.size()&&trip.source.size()==held.phase.size(),"tripworks phase/identity count");
+    for(size_t i=0;i<trip.pos.size();++i){
+        const auto& a=trip.pos[i];const auto& b=held.pos[i];const auto tag=trip.source[i];
+        require(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w,"held comparison preserves authored position");
+        require(held.phase[i]==(tag==arcadeTargetFirst?(trip.phase[i]|kFlagPinned):trip.phase[i]),"held comparison changes only upper carrier pins");
+    }
+    ArcadeScore tripScore;tripScore.reset(trip,true);
+    require(tripScore.totalBonds[2]>1000&&tripScore.targetGrains[2]>500&&tripScore.totalBonds[0]==transferScore.totalBonds[0],"tripworks separate supported tile target and retained carrier");
     const auto yard=arcadeYard(), yardRepeat=arcadeYard();
     require(yard.pos.size()>30000 && yard.pos.size()<50000 &&
             yard.pos.size()==yard.source.size() && yard.pos.size()==yard.phase.size() &&

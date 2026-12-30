@@ -642,7 +642,7 @@ Scene gritbreak::arcadeYard() {
 
 // Transfer works: a weak suspended carrier above an independent brittle receiver.
 // Falling native solids and stock, not a timed event, do the secondary work.
-Scene gritbreak::transferWorks(){
+Scene gritbreak::transferWorks(bool downstream,bool heldCarrier){
     Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
     b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Bulk shot";
     b.s.mat[0].color[0]=.61f;b.s.mat[0].color[1]=.42f;b.s.mat[0].color[2]=.21f;
@@ -660,14 +660,23 @@ Scene gritbreak::transferWorks(){
     // Perimeter-supported breakaway slab with a weaker upstream seam.
     // The same solid lattice has pinned and unpinned grains; no detach script.
     b.solid({-.04f,.70f,0},57,7,43,1,{},nullptr,
-        [](int x,int,int z)->uint32_t{return x<8||x>49||z<5||z>37?kFlagPinned:0;},
+        [heldCarrier](int x,int,int z)->uint32_t{return heldCarrier||x<8||x>49||z<5||z>37?kFlagPinned:0;},
         [](int x,int,int,int X,int,int)->Builder::Bond{
             return {1,(x<11)!=(X<11)?.75f:1.f};});
     b.s.source.resize(b.s.pos.size(),arcadeTargetFirst);
     // Two independent supported receiver trays below the carrier.
     // Their upper bounds are well below a fully raised striker.
     for(unsigned i=0;i<2;++i){
-        b.solid({i?.32f:-.23f,.30f,0},26,5,37,2,{},nullptr,
+        if(downstream&&i){
+            // Three short independently supported tiles catch the measured
+            // descending stream. A centered sacrificial seam concentrates the load, with
+            // no changed material coefficient or scripted support release.
+            for(float z:{-.24f,0.f,.24f})
+                b.solid({.70f,.30f,z},13,3,12,2,{},
+                    [](float x,float y,float)->bool{return std::abs(x)>.51f||y<.5f;},
+                    [](int x,int,int)->uint32_t{return x<2||x>10?kFlagPinned:0;},
+                    [](int x,int,int,int X,int,int)->Builder::Bond{return {2,(x<6)!=(X<6)?.60f:1.f};});
+        }else b.solid({i?.32f:-.23f,.30f,0},26,5,37,2,{},nullptr,
             [](int x,int,int z)->uint32_t{return x==0||x==25||z<3||z>33?kFlagPinned:0;},
             [](int,int y,int z,int,int Y,int Z)->Builder::Bond{
                 return {2,(y/6!=Y/6||z/8!=Z/8)?.60f:1.f};});
