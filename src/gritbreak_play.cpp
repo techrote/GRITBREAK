@@ -299,6 +299,53 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
     }catch(const std::exception& e){MessageBoxA(wnd,e.what(),"GRITBREAK error",MB_OK|MB_ICONERROR);DestroyWindow(wnd);return 0;}
     return DefWindowProcW(wnd,msg,wp,lp);
 }
+int catchSettleDiagnostic(){
+    Run r; r.select(true); r.paused=false;
+    std::ofstream out("catch-settle.csv");
+    if(!out)return 20;
+    out<<"tick,gate,seated,contact,ram_clear,slow,dwell,streak,above_018,fast_id,fast_x,fast_y,fast_z,fast_speed,local_net_n,local_net_rms,local_net_peak,net_rms,net_peak,net_sag,result,bad\n";
+    unsigned streak=0,best=0,total=0;
+    std::array<unsigned,7> gates{};
+    // Identical input and receiver cadence to the normal witness; no frames, no score changes.
+    for(unsigned t=0;t<5412 && r.driver.result==Result::Playing;++t){
+        const float target=.26f;
+        float x=t<60?0:t<360?std::clamp((target-r.driver.position.x)*3.f,-.15f,.15f):t<420?-.6f:0;
+        bool brake=t<60||t>=420||(t<360&&std::abs(target-r.driver.position.x)<.018f);
+        r.advance(x,0,brake);
+        if(r.ticks<420||r.ticks%6!=0)continue;
+        const auto gate=r.driver.receiverGate();
+        ++gates[size_t(gate)];++total;
+        streak=gate==ReceiverGate::Dwell?streak+1:0;
+        best=std::max(streak,best);
+        unsigned above=0,netN=0,localN=0,fastId=0;
+        Vec3 fastPos{};
+        float fastest=-1,netPeak=0,localPeak=0;
+        double netSS=0,localSS=0;
+        for(const auto& g:r.sample){
+            float speed=std::hypot(g.velocity.x,g.velocity.y,g.velocity.z);
+            if(g.source==cargoId){
+                above+=speed>=.18f;
+                if(speed>fastest){fastest=speed;fastId=g.id;fastPos=g.position;}
+            }else if(g.source==netId){
+                ++netN;netSS+=double(speed)*speed;netPeak=std::max(netPeak,speed);
+                if(std::hypot(g.position.x-r.driver.cargo.x,g.position.z-r.driver.cargo.z)<.20f){
+                    ++localN;localSS+=double(speed)*speed;localPeak=std::max(localPeak,speed);
+                }
+            }
+        }
+        out<<r.ticks<<','<<int(gate)<<','<<r.seated<<','<<r.driver.netContact<<','<<r.driver.ramClear<<','<<r.driver.cargoSlow
+            <<','<<r.driver.dwell<<','<<streak<<','<<above<<','<<fastId<<','<<fastPos.x<<','<<fastPos.y<<','<<fastPos.z<<','<<fastest
+            <<','<<localN<<','<<std::sqrt(localSS/std::max(1u,localN))<<','<<localPeak<<','<<std::sqrt(netSS/std::max(1u,netN))<<','<<netPeak
+            <<','<<r.driver.netSag<<','<<int(r.driver.result)<<','<<r.sim.stats().badParticles<<'\n';
+        if(r.ticks==900)out.flush();
+    }
+    std::ofstream report("catch-settle-summary.txt");
+    report<<"result "<<int(r.driver.result)<<" ticks "<<r.ticks<<" seated "<<r.seated<<"/"<<r.driver.cargoCount
+        <<" bad "<<r.sim.stats().badParticles<<" best_streak "<<best<<" observations "<<total<<" gates ";
+    for(auto g:gates)report<<g<<' ';
+    report<<'\n';
+    return r.driver.result==Result::Deposited&&r.sim.stats().badParticles==0?0:21;
+}
 int catchWitness(){
     Run r; r.select(true); Bitmap b(1120,760);
     render(b,r,false,false); if(!b.save("catch-start.bmp"))return 20;
@@ -465,6 +512,7 @@ int witness(){
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--witness")return witness();
     if(std::wstring(args)==L"--catch-witness")return catchWitness();
+    if(std::wstring(args)==L"--catch-settle-diagnostic")return catchSettleDiagnostic();
     if(std::wstring(args)==L"--tail-witness")return tailWitness();
     if(std::wstring(args)==L"--lift-witness")return liftWitness();
     Window v;
