@@ -559,3 +559,39 @@ Scene gritbreak::catchhouseVault(bool withNet) {
     b.finishLinks();
     return std::move(b.s);
 }
+
+// Same seed/identity in the material-law comparison. No fake sticky collision
+// on the driver: the native Mud model acts between actual tailings particles.
+Scene gritbreak::tailingsVault(bool wet) {
+    Builder b;
+    b.s.boxMin=bayMin; b.s.boxMax=bayMax;
+    b.s.ground=true; b.s.substeps=24; b.s.matCount=4;
+    b.s.mat[0]=presetByKey(4)->value(); b.s.matName[0]="Tailings stop";
+    b.s.mat[0].linkBreak=.025f;
+    b.s.mat[1]=presetByKey(5)->value(); b.s.matName[1]="Salvage";
+    b.s.mat[1].color[0]=.99f; b.s.mat[1].color[1]=.69f; b.s.mat[1].color[2]=.19f;
+    b.s.mat[1].density=1.2f; b.s.mat[1].friction=.32f;
+    b.s.mat[2]=presetByKey(5)->value(); b.s.matName[2]="Steel lock";
+    b.s.mat[2].color[0]=.18f; b.s.mat[2].color[1]=.46f; b.s.mat[2].color[2]=.46f;
+    b.s.mat[3]=presetByKey(wet?13:1)->value(); b.s.matName[3]=wet?"Cohesive tailings":"Dry tailings";
+    // Steel walls are pinned native grains, not colored diagram collision.
+    const auto pin=[](int,int,int)->uint32_t {return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.10f,z},145,10,2,2,{},nullptr,pin);
+    for(float z:{-.51f,.42f})b.solid({1.26f,.09f,z},24,9,2,2,{},nullptr,pin);
+    b.solid({1.505f,.115f,-.04f},2,11,47,2,{},nullptr,pin);
+    // Real guiding curb at the outside of the clean lane; leave open access to the brown bed.
+    b.solid({.30f,.055f,-.53f},81,5,2,2,{},nullptr,pin);
+    b.solid({.18f,.085f,-.16f},77,8,2,2,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    b.solid({-.18f,.055f,-.32f},2,5,9,0,{},nullptr,
+        [](int,int y,int)->uint32_t{return y==0?kFlagPinned:0;});
+    b.s.source.resize(b.s.pos.size(),1);
+    b.solid({-.50f,.102f,-.32f},9,9,9,1,{},sphere);b.round();
+    b.s.source.resize(b.s.pos.size(),cargoId);
+    const size_t first=b.s.pos.size();
+    b.packed(1250,{.12f,0,-.14f},.72f,.14f);
+    for(size_t i=first;i<b.s.phase.size();++i)b.s.phase[i]=(b.s.phase[i]&~255u)|3;
+    b.s.source.resize(b.s.pos.size(),tailingsId);
+    b.finishLinks();
+    return std::move(b.s);
+}

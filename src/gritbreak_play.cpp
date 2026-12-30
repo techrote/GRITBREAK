@@ -26,15 +26,19 @@ struct Run {
     std::vector<ParticleSample> sample;
     unsigned ticks=0, seated=0;
     bool paused=true;
+    int level=1;
     Run(){select(false);}
-    void select(bool catchhouse,bool withNet=true){
-        scene=catchhouse?catchhouseVault(withNet):sluiceVault();
-        driver.catchhouse=catchhouse;
+    void select(bool catchhouse,bool withNet=true){selectLevel(catchhouse?2:1,withNet);}
+    void selectLevel(int which,bool modifier=true){
+        level=which;
+        scene=level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
+        driver.catchhouse=level==2;
+        driver.tailings=level==3;
         sim.load(scene,true);
         params.boxMin=scene.boxMin; params.boxMax=scene.boxMax;
         std::copy(std::begin(scene.mat),std::end(scene.mat),std::begin(params.mat));
         params.dt=frameDt/scene.substeps;
-        params.airDrag=catchhouse?.7f:0.f;
+        params.airDrag=level==2?.7f:level==3?.45f:0.f;
         reset();
     }
     void read(float dt){
@@ -45,8 +49,9 @@ struct Run {
     void reset(){
         sim.reset();
         const bool net=driver.catchhouse;
-        driver=Driver{}; driver.catchhouse=net;
+        driver=Driver{}; driver.catchhouse=net;driver.tailings=level==3;
         if(net)driver.position=catchStart;
+        if(level==3)driver.position=tailStart;
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
         ticks=0; paused=true; read(0);
     }
@@ -147,13 +152,18 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     quad(bayMin.x,bayMin.z,bayMax.x,bayMax.z,RGB(41,46,46),RGB(94,105,105));
     for(float x=-1.2f;x<1.55f;x+=.2f) b.line(p(x,0,bayMin.z),p(x,0,bayMax.z),RGB(53,59,59));
     for(float z=-.6f;z<.67f;z+=.2f) b.line(p(bayMin.x,0,z),p(bayMax.x,0,z),RGB(53,59,59));
-    const auto lo=r.driver.catchhouse?netMin:catchMin, hi=r.driver.catchhouse?netMax:catchMax;
+    const auto lo=r.driver.tailings?tailMin:r.driver.catchhouse?netMin:catchMin, hi=r.driver.tailings?tailMax:r.driver.catchhouse?netMax:catchMax;
+    if(r.driver.tailings){
+        quad(-1.18f,-.50f,.96f,-.17f,RGB(45,66,64),RGB(95,132,122));
+        quad(.12f,-.14f,.72f,.14f,RGB(77,49,32),RGB(144,99,50));
+        for(float x=-1.1f;x<.90f;x+=.16f)b.line(p(x,0,-.35f),p(x+.055f,0,-.30f),RGB(110,142,127),2);
+    }
     quad(lo.x,lo.z,hi.x,hi.z,r.driver.catchhouse?RGB(25,56,52):RGB(25,79,70),RGB(72,182,152));
     for(int i=0;i<6;++i){
         float x=lo.x+(hi.x-lo.x)*i/6;
         b.line(p(x,0,lo.z),p(hi.x,0,lo.z+.075f*(i+1)),RGB(44,108,93),2);
     }
-    b.line(p(-1.24f,0,0),p(-.16f,0,0),RGB(120,133,136),2);
+    if(!r.driver.tailings)b.line(p(-1.24f,0,0),p(-.16f,0,0),RGB(120,133,136),2);
     // Actual-particle depth ordering, includes the driven collider as one sprite.
     struct Entry{float depth;const ParticleSample* grain;};
     std::vector<Entry> draw;draw.reserve(r.sample.size()+1);
@@ -182,19 +192,21 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.line({ball.x,ball.y-32},{ball.x,ball.y-52},RGB(141,218,224),2);
     b.line({cargo.x,cargo.y-17},{cargo.x,cargo.y-35},RGB(243,187,71),2);
     b.fill(0,0,w,103,RGB(20,27,32));b.line({0,102},{w,102},RGB(62,82,88));
-    b.text(20,12,r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
+    b.text(20,12,r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
     b.text(20,43,L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
-    b.text(20,64,L"Enter  Start / pause     R  Restore     1 / 2  Vault select     Esc  Exit",RGB(154,183,185),15);
+    b.text(20,64,L"Enter  Start / pause     R  Restore     1 / 2 / 3  Vault select     Esc  Exit",RGB(154,183,185),15);
     int y=h-100;
     b.fill(0,y,w,100,RGB(20,27,32));b.line({0,y},{w,y},RGB(62,82,88));
     auto state=r.driver.result;
     std::wstring status=state==Result::Deposited?L"SALVAGE SECURED":state==Result::Lost?L"CARGO LOST":state==Result::Expired?L"VAULT TIMEOUT":
-        r.paused?L"READY / PAUSED":L"EXCAVATING";
+        r.paused?L"READY / PAUSED":r.driver.tailings&&r.driver.tailInCatch>tailLimit?L"CONTAMINATED / CLEAR BAY":L"EXCAVATING";
     COLORREF c=state==Result::Deposited?RGB(101,230,174):state==Result::Lost||state==Result::Expired?RGB(255,112,87):RGB(240,194,99);
     b.text(20,y+10,status,c,20,FW_BOLD);
     b.text(20,y+37,L"Cargo seated "+std::to_wstring(r.seated)+L" / "+std::to_wstring(r.driver.cargoCount)+
         L"      Fractured bonds "+std::to_wstring(r.driver.breaks)+L"      Sim "+decimal(r.driver.elapsed)+L" s",RGB(205,221,221),16);
-    b.text(20,y+64,state!=Result::Playing?L"Press R to retry.":r.driver.catchhouse?
+    b.text(20,y+64,state!=Result::Playing?L"Press R to retry.":r.driver.tailings?
+        (r.driver.tailInCatch>tailLimit?L"Too much tailings in the teal bay. Clear the bay or retry.":L"Use the marked dry-side guide. Avoid pushing brown tailings into the teal bay."):
+        r.driver.catchhouse?
         (r.seated<r.driver.cargoCount?L"Shunt the gold off the shelf onto the fabric.":L"Withdraw and let the suspended fabric catch settle."):
         r.driver.breaks==0?L"Break the partition with a controlled shunt.":
         r.seated<r.driver.cargoCount?L"Push the gold salvage into the teal receiver.":L"Back the ram away and let the cargo settle.",RGB(135,172,175),15);
@@ -203,7 +215,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.fill(bx,y+16,int(199*std::min(1.f,r.driver.dwell/requiredDwell)),7,RGB(83,211,153));
     const float speed=std::hypot(r.driver.velocity.x,r.driver.velocity.z);
     b.text(bx,y+31,L"RAM "+decimal(speed)+L" m/s",RGB(156,218,221),14,FW_BOLD);
-    b.text(bx,y+51,r.driver.catchhouse?L"NET SAG "+decimal(r.driver.netSag*100)+L" cm":boost?L"IMPACT BOOST":L"PRECISION DRIVE",boost?RGB(248,139,83):RGB(153,183,186),14);
+    b.text(bx,y+51,r.driver.tailings?L"TAILINGS "+std::to_wstring(r.driver.tailInCatch)+L" / "+std::to_wstring(tailLimit)+L" MAX":r.driver.catchhouse?L"NET SAG "+decimal(r.driver.netSag*100)+L" cm":boost?L"IMPACT BOOST":L"PRECISION DRIVE",boost?RGB(248,139,83):RGB(153,183,186),14);
 }
 struct Window {
     Run run;
@@ -221,7 +233,7 @@ struct Window {
         if(run.paused||run.driver.result!=Result::Playing){carry=0;return;}
         carry+=std::min(.07,elapsed);
         for(int i=0;i<2&&carry>=frameDt;++i,carry-=frameDt){
-            const float gain=boost?1.f:(run.driver.catchhouse?.15f:.24f);
+            const float gain=boost?1.f:(run.level==2?.15f:run.level==3?.19f:.24f);
             run.advance((float(right)-float(left))*gain,(float(down)-float(up))*gain,brake);
         }
         carry=std::min(carry,double(frameDt));
@@ -246,7 +258,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp==VK_RETURN)v->run.paused=!v->run.paused;
                 if(wp==VK_TAB)v->top=!v->top;
                 if(wp=='R'){v->run.reset();v->release();}
-                if(wp=='1'||wp=='2'){v->run.select(wp=='2');v->release();v->top=false;}
+                if(wp=='1'||wp=='2'||wp=='3'){v->run.selectLevel(int(wp-'0'));v->release();v->top=false;}
                 if(wp==VK_ESCAPE)DestroyWindow(wnd);
             }return 0;
         case WM_KEYUP:v->key(wp,false);return 0;
@@ -292,6 +304,54 @@ int catchWitness(){
     out<<"reset="<<reset<<" dropped="<<dropped<<" sluice="<<sluice<<" back="<<back<<std::endl;
     return good&&!falseWin&&dropped&&reset&&sluice&&back?0:21;
 }
+int tailWitness(){
+    Run r; Bitmap b(1120,760); std::ofstream out("tail-witness.txt");
+    bool ok=true;
+    unsigned wetBed=0,dryBed=0;
+    std::vector<ParticleSample> wetFinal;
+    unsigned wetContamination=0,dryContamination=0;
+    for(int arm=0;arm<3;++arm){
+        bool wet=arm!=2;
+        r.selectLevel(3,wet);
+        const std::string tag=arm==0?"clean":arm==1?"wet":"dry";
+        render(b,r,false,false);ok &= b.save("tail-"+tag+"-start.bmp");
+        r.paused=false;
+        for(int t=0;t<720&&r.driver.result==Result::Playing;++t){
+            const float target=1.14f;
+            float x=t<120?0:t<440?std::clamp((target-r.driver.position.x)*3.f,-.16f,.16f):t<515?-.50f:0;
+            const float targetZ=arm==0?-.32f:0.f;
+            float z=t<60?0:std::clamp((targetZ-r.driver.position.z)*3.f,-.19f,.19f);
+            bool brake=t<60||t>=515||(t>=120&&t<440&&std::abs(target-r.driver.position.x)<.018f&&std::abs(targetZ-r.driver.position.z)<.014f);
+            r.advance(x,z,brake);
+            if(t%30==0||r.driver.result!=Result::Playing)out<<tag<<" t "<<t<<" ram "<<r.driver.position.x<<" cargo "<<r.driver.cargo.x<<","<<r.driver.cargo.y<<","<<r.driver.cargo.z<<" seated "<<r.seated<<" tail "<<r.driver.tailInCatch<<" bed "<<r.driver.tailInBed<<" mean "<<r.driver.tailMeanX<<" fractures "<<r.driver.breaks<<" state "<<int(r.driver.result)<<std::endl;
+            if(t==119 && arm==1)wetBed=r.driver.tailInBed;
+            if(t==119 && arm==2)dryBed=r.driver.tailInBed;
+            if(t==300){render(b,r,false,false);ok &= b.save("tail-"+tag+"-mid.bmp");}
+        }
+        render(b,r,true,false);ok &= b.save("tail-"+tag+"-result.bmp");
+        unsigned stock=0;for(const auto& p:r.sample)if(p.source==tailingsId)++stock;
+        out<<tag<<" bad "<<r.sim.stats().badParticles<<" samples "<<r.sample.size()<<" stock "<<stock<<" ticks "<<r.ticks<<" result "<<int(r.driver.result)<<" seated "<<r.seated<<" tail "<<r.driver.tailInCatch<<std::endl;
+        ok &= r.sim.stats().badParticles==0 && stock==1250;
+        if(arm==0)ok &= r.driver.result==Result::Deposited&&r.seated==r.driver.cargoCount&&r.driver.tailInCatch<=tailLimit&&r.driver.breaks>0;
+        if(arm==1){ok &= r.driver.result!=Result::Deposited&&r.driver.tailInCatch>tailLimit; wetFinal=r.sample;wetContamination=r.driver.tailInCatch;}
+        if(arm==2){ok &= r.driver.result!=Result::Deposited;dryContamination=r.driver.tailInCatch;
+            double movement=0;unsigned matched=0;
+            std::vector<Vec3> wetPos(r.scene.pos.size());
+            for(auto& p:wetFinal)if(p.source==tailingsId)wetPos[p.id]=p.position;
+            for(auto& p:r.sample)if(p.source==tailingsId){auto a=wetPos[p.id];movement+=std::hypot(a.x-p.position.x,a.y-p.position.y,a.z-p.position.z);++matched;}
+            out<<"wet_vs_dry same ID mean final distance "<<movement/std::max(matched,1u)<<" matched "<<matched<<std::endl;
+            ok &= matched==1250 && movement/matched>.02;
+        }
+        r.reset();ok &= r.paused&&r.ticks==0&&r.seated==0&&r.driver.tailInCatch==0&&r.driver.tailInBed==1250&&std::abs(r.driver.cargo.x+.50f)<.001f;
+    }
+    out<<"wet bed before driving "<<wetBed<<" dry "<<dryBed<<" wet contamination "<<wetContamination<<" dry "<<dryContamination<<std::endl;
+    ok &= wetBed>=1240&&dryBed+20<wetBed;
+    r.select(false);ok &= r.paused&&r.driver.cargoCount==925&&!r.driver.tailings;
+    r.select(true);ok &= r.paused&&r.driver.cargoCount==257&&r.driver.catchhouse&&!r.driver.tailings;
+    r.selectLevel(3);ok &= r.paused&&r.driver.cargoCount==257&&r.driver.tailings&&!r.driver.catchhouse;
+    out<<"reset/stock/matched comparison/selection "<<ok<<std::endl;
+    return ok?0:22;
+}
 int witness(){
     Run r; Bitmap b(1120,760);
     render(b,r,false,false);
@@ -327,6 +387,7 @@ int witness(){
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--witness")return witness();
     if(std::wstring(args)==L"--catch-witness")return catchWitness();
+    if(std::wstring(args)==L"--tail-witness")return tailWitness();
     Window v;
     WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));cls.lpszClassName=L"GritbreakVault";
     if(!RegisterClassW(&cls))return 1;

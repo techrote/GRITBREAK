@@ -14,6 +14,10 @@ inline constexpr uint32_t netId = 5;
 inline constexpr Vec3 catchStart{-.92f,.55f,0};
 inline constexpr Vec3 netMin{.08f,.085f,-.455f}, netMax{1.36f,.60f,.455f};
 inline constexpr float netHeight=.30f;
+inline constexpr uint32_t tailingsId=6;
+inline constexpr Vec3 tailStart{-.92f,ballRadius,-.32f};
+inline constexpr Vec3 tailMin{1.06f,0,-.50f}, tailMax{1.487f,.32f,.40f};
+inline constexpr uint32_t tailLimit=100;
 inline constexpr float deadline = 90, requiredDwell = .45f;
 enum class Result { Playing, Deposited, Lost, Expired };
 struct Driver {
@@ -23,10 +27,14 @@ struct Driver {
     uint32_t cargoCount = 0, breaks = 0, seated = 0;
     bool catchhouse = false, netContact = false;
     float netSag = 0;
+    bool tailings=false;
+    unsigned tailInCatch=0, tailInBed=0;
+    float tailMeanX=0;
     Result result = Result::Playing;
     void step(SimParams&, float x, float z, bool brake, float dt, int substeps);
     void observe(std::span<const ParticleSample>, float dt, uint32_t broken);
 };
 Scene sluiceVault();
 Scene catchhouseVault(bool withNet=true);
+Scene tailingsVault(bool wet=true);
 }

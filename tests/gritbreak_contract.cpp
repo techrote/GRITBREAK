@@ -99,6 +99,20 @@ int main() {
     require(netExercise(true,false)==Result::Deposited,"actual seated fabric cargo should be accepted");
     require(netExercise(false,false)==Result::Playing,"merely inside net bounds must not score");
     require(netExercise(false,true)==Result::Lost,"fallen cargo cannot score");
+    const auto wet=tailingsVault(true),dry=tailingsVault(false);
+    require(wet.pos.size()==dry.pos.size() && wet.source==dry.source && wet.phase==dry.phase &&
+        wet.links.size()==dry.links.size(),"matched tailings scene identity");
+    require(wet.mat[3].model==Model::Mud&&wet.mat[3].yield>0&&wet.mat[3].stick>0&&
+        dry.mat[3].model==Model::Standard&&dry.mat[3].stick==0,"actual cohesive native constitutive model");
+    require(std::count(wet.source.begin(),wet.source.end(),tailingsId)==1250,"finite stock identity");
+    auto dirtyExercise=[&](unsigned n){
+        Driver d;d.tailings=true;d.cargoCount=1;d.position=tailStart;
+        std::vector<ParticleSample> v(n+1,ParticleSample{2,{1.24f,.02f,.20f},{},.01f,3,tailingsId});
+        v[0]=settled;
+        for(int i=0;i<8;++i)d.observe(v,.0834f,1);
+        return d.result;};
+    require(dirtyExercise(0)==Result::Deposited&&dirtyExercise(tailLimit+1)==Result::Playing,
+        "clean cargo eligible, actual receiver contamination prevents deposit");
     std::cout << scene.pos.size() << " actual starting grains, " << scene.links.size()
               << " native bonds, " << weak << " weakened mortar bonds, " << cargo
               << " cargo grains; CPU contract passed\n";

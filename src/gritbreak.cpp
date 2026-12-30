@@ -41,7 +41,7 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
         center.x+=x; center.y+=y; center.z+=z;
         if (!(x>=bayMin.x-.28f && x<=bayMax.x+.28f && y>=-.10f && y<=bayMax.y+.3f &&
               z>=bayMin.z-.28f && z<=bayMax.z+.28f)) lost=true;
-        const auto lo=catchhouse?netMin:catchMin, hi=catchhouse?netMax:catchMax;
+        const auto lo=tailings?tailMin:catchhouse?netMin:catchMin, hi=tailings?tailMax:catchhouse?netMax:catchMax;
         if (x-r>=lo.x && x+r<=hi.x && z-r>=lo.z &&
             z+r<=hi.z && y+r<=hi.y && (!catchhouse || y-r>=lo.y)) ++seated;
         bottom=std::min(bottom,y-r);
@@ -63,7 +63,19 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
         }
         if(bottom<.055f && cargo.y<.12f && !netContact){result=Result::Lost;return;}
     }
-    dwell = (catchhouse?netContact:breaks>0) && seated==found && slow && clear ? dwell+dt : 0;
+    if(tailings){
+        tailInCatch=tailInBed=0;
+        tailMeanX=0;
+        unsigned n=0;
+        for(const auto& g:grains) if(g.source==tailingsId){
+            const auto [x,y,z]=g.position;
+            ++n; tailMeanX+=x;
+            if(x>=tailMin.x && x<=tailMax.x && z>=tailMin.z && z<=tailMax.z && y>=tailMin.y && y<=tailMax.y)++tailInCatch;
+            if(x>=.12f && x<=.72f && std::abs(z)<.14f)++tailInBed;
+        }
+        if(n)tailMeanX/=n;
+    }
+    dwell = (!tailings || tailInCatch<=tailLimit) && (catchhouse?netContact:breaks>0) && seated==found && slow && clear ? dwell+dt : 0;
     if (dwell >= requiredDwell) result=Result::Deposited;
     else if (elapsed >= deadline) result=Result::Expired;
 }
