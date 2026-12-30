@@ -71,4 +71,5 @@ struct ArcadeScore {
     void observe(const Scene&,std::span<const ParticleSample>,std::span<const uint32_t>,float elapsed);
 };
 Scene arcadeYard();
+Scene transferWorks();
 }

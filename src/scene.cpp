@@ -639,3 +639,43 @@ Scene gritbreak::arcadeYard() {
     b.finishLinks();
     return std::move(b.s);
 }
+
+// Transfer works: a weak suspended carrier above an independent brittle receiver.
+// Falling native solids and stock, not a timed event, do the secondary work.
+Scene gritbreak::transferWorks(){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Bulk shot";
+    b.s.mat[0].color[0]=.61f;b.s.mat[0].color[1]=.42f;b.s.mat[0].color[2]=.21f;
+    b.s.mat[1]=presetByKey(5)->value();b.s.matName[1]="Carrier steel";
+    b.s.mat[1].linkBreak=.12f;
+    b.s.mat[2]=presetByKey(4)->value();b.s.matName[2]="Brittle receiver";
+    b.s.mat[2].linkBreak=.023f;b.s.mat[2].color[0]=.48f;b.s.mat[2].color[1]=.59f;b.s.mat[2].color[2]=.55f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Fixed gantry";
+    b.s.mat[3].color[0]=.20f;b.s.mat[3].color[1]=.33f;b.s.mat[3].color[2]=.40f;
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    // Side rails and support towers cannot be struck through the center lane.
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    for(float z:{-.46f,.46f})b.solid({-.68f,.40f,z},5,39,5,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Perimeter-supported breakaway slab with a weaker upstream seam.
+    // The same solid lattice has pinned and unpinned grains; no detach script.
+    b.solid({-.04f,.70f,0},57,7,43,1,{},nullptr,
+        [](int x,int,int z)->uint32_t{return x<8||x>49||z<5||z>37?kFlagPinned:0;},
+        [](int x,int,int,int X,int,int)->Builder::Bond{
+            return {1,(x<11)!=(X<11)?.75f:1.f};});
+    b.s.source.resize(b.s.pos.size(),arcadeTargetFirst);
+    // Two independent supported receiver trays below the carrier.
+    // Their upper bounds are well below a fully raised striker.
+    for(unsigned i=0;i<2;++i){
+        b.solid({i?.32f:-.23f,.30f,0},26,5,37,2,{},nullptr,
+            [](int x,int,int z)->uint32_t{return x==0||x==25||z<3||z>33?kFlagPinned:0;},
+            [](int,int y,int z,int,int Y,int Z)->Builder::Bond{
+                return {2,(y/6!=Y/6||z/8!=Z/8)?.60f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+1+i);
+    }
+    b.wholeLayers=false;
+    b.sand(6500,{-.50f,.785f,-.35f},.47f,.35f);
+    b.sand(1000,{.78f,0,-.48f},1.37f,.48f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}

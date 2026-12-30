@@ -143,6 +143,11 @@ int main() {
         require(std::abs(d.position.y-cfg.radius-cfg.liftReach)<.0001f,"rig lift envelope");
         require(d.position.x<=bayMax.x-cfg.radius+.0001f,"rig respects native bound");
     }
+    const auto transfer=transferWorks(), transferRepeat=transferWorks();
+    require(transfer.pos.size()==transferRepeat.pos.size()&&transfer.links.size()==transferRepeat.links.size(),"transfer seed topology");
+    require(std::count(transfer.source.begin(),transfer.source.end(),arcadeStockId)==7500,"transfer stock retained in authored seed");
+    ArcadeScore transferScore;transferScore.reset(transfer,true);
+    require(transferScore.total>100000&&transferScore.totalBonds[0]>10000&&transferScore.totalBonds[1]>10000&&transferScore.totalBonds[2]>10000,"transfer independent target links");
     const auto yard=arcadeYard(), yardRepeat=arcadeYard();
     require(yard.pos.size()>30000 && yard.pos.size()<50000 &&
             yard.pos.size()==yard.source.size() && yard.pos.size()==yard.phase.size() &&

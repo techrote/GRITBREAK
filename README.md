@@ -28,3 +28,7 @@ Game style: dark, work-worn mining infrastructure, hammered metal and visible lo
 ## Foundation and licensing
 
 Seeded from [techrote/Granularity-Hyper](https://github.com/techrote/Granularity-Hyper/tree/cbdf62260417525539e553c23d2a40378c68aca9), preserving source history and the Granularity VFX viewer, worker and Blender tooling. [GPL-3.0-only](LICENSE), [limited linking permission](LICENSING.md), [third-party notices](THIRD_PARTY.txt), and [CC0 examples](examples/CC0-1.0.txt) remain intact.
+
+## Transfer Works (experimental, key 8)
+
+New separately selectable industrial bay starts in free-smash. A real supported upper carrier holds 6,500 elevated loose grains above two separate brittle receiver trays, plus 1,000 ground stock. Choose High Striker (7), raise with E before approaching and strike with boost; native release breaches the carrier and sends stock downward. Broad Roller (6) can directly damage lower trays without releasing the upper load. Native held control remains intact. **First release proven; indirect secondary receiver fracture remains unqualified.** The normal optional contract is available via F but has not been qualified here. Original Yard 4 and Legacy 1–3 remain selectable.
