@@ -4,7 +4,7 @@
 #include <cmath>
 
 namespace gritbreak {
-void Driver::step(SimParams& p, float x, float z, bool brake, float dt, int substeps) {
+void Driver::step(SimParams& p, float x, float z, bool brake, float dt, int substeps, float lift) {
     const Vec3 from = position;
     if (result == Result::Playing) {
         const float n = std::max(1.f, std::hypot(x,z));
@@ -19,6 +19,8 @@ void Driver::step(SimParams& p, float x, float z, bool brake, float dt, int subs
         position.z = std::clamp(nz,bayMin.z+ballRadius,bayMax.z-ballRadius);
         if (nx!=position.x) velocity.x=0;
         if (nz!=position.z) velocity.z=0;
+        const float restHeight=catchhouse?catchStart.y:ballRadius;
+        position.y=std::clamp(position.y+std::clamp(lift,-1.f,1.f)*liftSpeed*dt,restHeight,restHeight+liftTravel);
         elapsed += dt;
     }
     p.ball = true;

@@ -18,6 +18,7 @@ inline constexpr uint32_t tailingsId=6;
 inline constexpr Vec3 tailStart{-.92f,ballRadius,-.32f};
 inline constexpr Vec3 tailMin{1.06f,0,-.50f}, tailMax{1.487f,.32f,.40f};
 inline constexpr uint32_t tailLimit=100;
+inline constexpr float liftSpeed=.44f, liftTravel=.34f;
 inline constexpr float deadline = 90, requiredDwell = .45f;
 enum class Result { Playing, Deposited, Lost, Expired };
 struct Driver {
@@ -31,7 +32,7 @@ struct Driver {
     unsigned tailInCatch=0, tailInBed=0;
     float tailMeanX=0;
     Result result = Result::Playing;
-    void step(SimParams&, float x, float z, bool brake, float dt, int substeps);
+    void step(SimParams&, float x, float z, bool brake, float dt, int substeps, float lift=0.f);
     void observe(std::span<const ParticleSample>, float dt, uint32_t broken);
 };
 Scene sluiceVault();

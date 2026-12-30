@@ -48,6 +48,11 @@ int main() {
     require(p.ballTo.x<=bayMax.x-ballRadius && p.ballTo.z<=bayMax.z-ballRadius &&
             std::hypot(driver.velocity.x,driver.velocity.z)<=2.601f,"driver must be bounded");
 
+    Driver liftDriver;
+    for(int i=0;i<120;++i)liftDriver.step(p,0,0,true,1.f/60,24,1);
+    require(std::abs(p.ballTo.y-(ballRadius+liftTravel))<.001f && p.ballFrom.y<=p.ballTo.y,"lift must sweep to bounded height");
+    for(int i=0;i<120;++i)liftDriver.step(p,0,0,true,1.f/60,24,-1);
+    require(std::abs(p.ballTo.y-ballRadius)<.001f,"lift must return to ground");
     const ParticleSample settled{1,{1.25f,.1f,0},{},.01f,1,cargoId};
     auto exercise=[&](ParticleSample sample, uint32_t fractures, bool close=false) {
         Driver d;

@@ -55,9 +55,9 @@ struct Run {
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
         ticks=0; paused=true; read(0);
     }
-    void advance(float x,float z,bool brake){
+    void advance(float x,float z,bool brake,float lift=0){
         if(paused||driver.result!=Result::Playing)return;
-        driver.step(params,x,z,brake,frameDt,scene.substeps);
+        driver.step(params,x,z,brake,frameDt,scene.substeps,lift);
         sim.step(params,scene.substeps);
         ++ticks;
         // Match the established witness's 10 Hz receiver observation. Render reads faster separately.
@@ -164,6 +164,10 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         b.line(p(x,0,lo.z),p(hi.x,0,lo.z+.075f*(i+1)),RGB(44,108,93),2);
     }
     if(!r.driver.tailings)b.line(p(-1.24f,0,0),p(-.16f,0,0),RGB(120,133,136),2);
+    // Lift footprint identifies the horizontal position.
+    const auto footprint=p(r.driver.position.x,0,r.driver.position.z);
+    const auto elevated=a.point(r.driver.position);
+    if(!top)b.line(footprint,elevated,RGB(92,144,149),2);
     // Actual-particle depth ordering, includes the driven collider as one sprite.
     struct Entry{float depth;const ParticleSample* grain;};
     std::vector<Entry> draw;draw.reserve(r.sample.size()+1);
@@ -194,7 +198,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.fill(0,0,w,103,RGB(20,27,32));b.line({0,102},{w,102},RGB(62,82,88));
     b.text(20,12,r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
     b.text(20,43,L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
-    b.text(20,64,L"Enter  Start / pause     R  Restore     1 / 2 / 3  Vault select     Esc  Exit",RGB(154,183,185),15);
+    b.text(20,64,L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1 / 2 / 3  Vault     Esc  Exit",RGB(154,183,185),15);
     int y=h-100;
     b.fill(0,y,w,100,RGB(20,27,32));b.line({0,y},{w,y},RGB(62,82,88));
     auto state=r.driver.result;
@@ -214,19 +218,19 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.fill(bx,y+16,199,7,RGB(48,62,64));
     b.fill(bx,y+16,int(199*std::min(1.f,r.driver.dwell/requiredDwell)),7,RGB(83,211,153));
     const float speed=std::hypot(r.driver.velocity.x,r.driver.velocity.z);
-    b.text(bx,y+31,L"RAM "+decimal(speed)+L" m/s",RGB(156,218,221),14,FW_BOLD);
+    b.text(bx,y+31,L"LIFT "+decimal((r.driver.position.y-(r.driver.catchhouse?catchStart.y:ballRadius))*100)+L" cm / "+decimal(speed)+L" m/s",RGB(156,218,221),14,FW_BOLD);
     b.text(bx,y+51,r.driver.tailings?L"TAILINGS "+std::to_wstring(r.driver.tailInCatch)+L" / "+std::to_wstring(tailLimit)+L" MAX":r.driver.catchhouse?L"NET SAG "+decimal(r.driver.netSag*100)+L" cm":boost?L"IMPACT BOOST":L"PRECISION DRIVE",boost?RGB(248,139,83):RGB(153,183,186),14);
 }
 struct Window {
     Run run;
-    bool up=false,down=false,left=false,right=false,boost=false,brake=false,top=false;
+    bool up=false,down=false,left=false,right=false,boost=false,brake=false,top=false,raise=false,lower=false;
     double carry=0;
     std::chrono::steady_clock::time_point last=std::chrono::steady_clock::now();
-    void release(){up=down=left=right=boost=brake=false;}
+    void release(){up=down=left=right=boost=brake=raise=lower=false;}
     void key(WPARAM k,bool held){
         switch(k){case 'W':case VK_UP:up=held;break;case 'S':case VK_DOWN:down=held;break;
         case 'A':case VK_LEFT:left=held;break;case 'D':case VK_RIGHT:right=held;break;
-        case VK_SHIFT:boost=held;break;case VK_SPACE:brake=held;break;}
+        case 'Q':lower=held;break;case 'E':raise=held;break;case VK_SHIFT:boost=held;break;case VK_SPACE:brake=held;break;}
     }
     void update(){
         auto now=std::chrono::steady_clock::now();const auto elapsed=std::chrono::duration<double>(now-last).count(); last=now;
@@ -234,7 +238,7 @@ struct Window {
         carry+=std::min(.07,elapsed);
         for(int i=0;i<2&&carry>=frameDt;++i,carry-=frameDt){
             const float gain=boost?1.f:(run.level==2?.15f:run.level==3?.19f:.24f);
-            run.advance((float(right)-float(left))*gain,(float(down)-float(up))*gain,brake);
+            run.advance((float(right)-float(left))*gain,(float(down)-float(up))*gain,brake,float(raise)-float(lower));
         }
         carry=std::min(carry,double(frameDt));
     }
@@ -352,6 +356,49 @@ int tailWitness(){
     out<<"reset/stock/matched comparison/selection "<<ok<<std::endl;
     return ok?0:22;
 }
+int liftWitness(){
+    Run r; Bitmap b(1120,760); std::ofstream out("lift-witness.txt");
+    bool ok=true;
+    float liftedShift=0,groundShift=0;
+    for(int arm=0;arm<2;++arm){
+        const bool lift=arm==0;
+        r.selectLevel(3);r.paused=false;
+        Vec3 initial=r.driver.cargo;
+        float maxShift=0;unsigned maxBroken=0;
+        for(int t=0;t<510 && r.driver.result==Result::Playing;++t){
+            float target=t<120?-.92f:t<270?-.10f:-.92f;
+            float x=std::clamp((target-r.driver.position.x)*3.f,-.19f,.19f);
+            bool brake=std::abs(target-r.driver.position.x)<.014f;
+            float up=lift?(t<80?1.f:t>=440?-1.f:0.f):0.f;
+            r.advance(x,0,brake,up);
+            if(t==119)initial=r.driver.cargo;
+            if(t>=120)maxShift=std::max(maxShift,std::hypot(r.driver.cargo.x-initial.x,r.driver.cargo.z-initial.z));
+            maxBroken=std::max(maxBroken,r.driver.breaks);
+            if(t%30==0)out<<arm<<" t "<<t<<" ram "<<r.driver.position.x<<","<<r.driver.position.y<<" cargo "<<r.driver.cargo.x<<","<<r.driver.cargo.z<<" break "<<r.driver.breaks<<std::endl;
+            if(t==260){render(b,r,false,false);ok &= b.save(lift?"lift-crossing.bmp":"lift-ground-control.bmp");}
+        }
+        out<<"arm "<<arm<<" shift "<<maxShift<<" fractures "<<maxBroken<<" bad "<<r.sim.stats().badParticles<<std::endl;
+        ok &= r.sim.stats().badParticles==0;
+        if(lift){
+            liftedShift=maxShift;
+            ok &= maxBroken==0 && maxShift<.03f && std::abs(r.driver.position.y-ballRadius)<.002f;
+            for(int t=0;t<720&&r.driver.result==Result::Playing;++t){
+                const float target=1.14f;
+                float x=t<120?0:t<440?std::clamp((target-r.driver.position.x)*3.f,-.16f,.16f):t<515?-.50f:0;
+                bool brake=t<60||t>=515||(t>=120&&t<440&&std::abs(target-r.driver.position.x)<.018f);
+                r.advance(x,0,brake);
+            }
+            render(b,r,true,false);ok &= b.save("lift-deposit.bmp");
+            out<<"lift final "<<int(r.driver.result)<<" seated "<<r.seated<<" contamination "<<r.driver.tailInCatch<<" ticks "<<r.ticks<<" bad "<<r.sim.stats().badParticles<<std::endl;
+            ok &= r.driver.result!=Result::Lost&&r.driver.tailInCatch<=tailLimit&&r.sim.stats().badParticles==0;
+            out<<"followup_deposited "<<(r.driver.result==Result::Deposited)<<std::endl;
+        }else{groundShift=maxShift;ok &= maxBroken>0;}
+        r.reset();ok &= r.paused&&r.ticks==0&&r.driver.position.y==ballRadius&&r.driver.cargoCount==257;
+    }
+    ok &= groundShift>liftedShift+.10f;
+    out<<"PASS "<<ok<<std::endl;
+    return ok?0:23;
+}
 int witness(){
     Run r; Bitmap b(1120,760);
     render(b,r,false,false);
@@ -388,6 +435,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--witness")return witness();
     if(std::wstring(args)==L"--catch-witness")return catchWitness();
     if(std::wstring(args)==L"--tail-witness")return tailWitness();
+    if(std::wstring(args)==L"--lift-witness")return liftWitness();
     Window v;
     WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));cls.lpszClassName=L"GritbreakVault";
     if(!RegisterClassW(&cls))return 1;
