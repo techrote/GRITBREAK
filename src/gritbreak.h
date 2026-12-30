@@ -2,6 +2,7 @@
 // simulate a rigid-body response to impacts.
 #pragma once
 #include "sim.h"
+#include <array>
 #include <span>
 
 namespace gritbreak {
@@ -41,4 +42,22 @@ struct Driver {
 Scene sluiceVault();
 Scene catchhouseVault(bool withNet=true);
 Scene tailingsVault(bool wet=true);
+
+// Arcade has its own observable contract. These authored source tags separate
+// three target walls from arena boundaries and loose stock.
+inline constexpr uint32_t arcadeTargetFirst=20, arcadeTargetCount=3, arcadeStockId=23;
+inline constexpr float arcadeMovedDistance=.08f, arcadeDuration=90.f;
+inline constexpr unsigned arcadeTargetPercent=24;
+enum class ArcadeResult { Active, Cleared, Expired, Invalid };
+struct ArcadeScore {
+    std::array<unsigned,arcadeTargetCount> totalBonds{}, brokenBonds{}, targetGrains{}, movedGrains{};
+    unsigned total=0, broken=0, moving=0, stock=0, required=0;
+    bool freeSmash=false;
+    ArcadeResult result=ArcadeResult::Active;
+    void reset(const Scene&,bool free);
+    // The native bit vector is indexed exactly as Scene::links (not spatial order).
+    // One link/identity is counted at most once, regardless of repeated observations.
+    void observe(const Scene&,std::span<const ParticleSample>,std::span<const uint32_t>,float elapsed);
+};
+Scene arcadeYard();
 }

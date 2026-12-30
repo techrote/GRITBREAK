@@ -92,4 +92,69 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
     if (dwell >= requiredDwell) result=Result::Deposited;
     else if (elapsed >= deadline) result=Result::Expired;
 }
+
+void ArcadeScore::reset(const Scene& scene,bool free) {
+    *this=ArcadeScore{};
+    freeSmash=free;
+    for(size_t i=0;i<scene.source.size();++i){
+        const auto tag=scene.source[i];
+        if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+arcadeTargetCount&&
+           !(scene.phase[i]&kFlagPinned))++targetGrains[tag-arcadeTargetFirst];
+    }
+    for(const auto& link:scene.links){
+        const auto tag=scene.source[link.a];
+        if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+arcadeTargetCount&&
+           scene.source[link.b]==tag&&scene.mat[link.material].linkBreak>0&&
+           !((scene.phase[link.a]&kFlagPinned)&&(scene.phase[link.b]&kFlagPinned))) {
+            ++totalBonds[tag-arcadeTargetFirst];++total;
+        }
+    }
+    required=(total*arcadeTargetPercent+99)/100;
+}
+void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sample,
+                          std::span<const uint32_t> bits,float elapsed) {
+    if(result!=ArcadeResult::Active)return;
+    if(bits.size()!=(scene.links.size()+31)/32||sample.size()!=scene.pos.size()||!required){
+        result=ArcadeResult::Invalid;return;
+    }
+    std::vector<uint8_t> seen(scene.pos.size());
+    decltype(movedGrains) moved{};
+    unsigned active=0, loose=0;
+    for(const auto& g:sample){
+        if(!g.id||g.id>scene.pos.size()||seen[g.id-1]++||g.source!=scene.source[g.id-1]||
+           !std::isfinite(g.position.x)||!std::isfinite(g.position.y)||!std::isfinite(g.position.z)||
+           !std::isfinite(g.velocity.x)||!std::isfinite(g.velocity.y)||!std::isfinite(g.velocity.z)){
+            result=ArcadeResult::Invalid;return;
+        }
+        active+=std::hypot(g.velocity.x,g.velocity.y,g.velocity.z)>.15f;
+        loose+=g.source==arcadeStockId;
+        if(g.source>=arcadeTargetFirst&&g.source<arcadeTargetFirst+arcadeTargetCount&&
+           !(scene.phase[g.id-1]&kFlagPinned)){
+            const auto& o=scene.pos[g.id-1];
+            moved[g.source-arcadeTargetFirst]+=std::hypot(g.position.x-o.x,g.position.y-o.y,g.position.z-o.z)>arcadeMovedDistance;
+        }
+    }
+    decltype(brokenBonds) damaged{};
+    unsigned count=0;
+    for(size_t i=0;i<scene.links.size();++i){
+        if(!(bits[i/32]&(1u<<(i%32))))continue;
+        const auto& link=scene.links[i];const auto tag=scene.source[link.a];
+        if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+arcadeTargetCount&&
+           scene.source[link.b]==tag&&scene.mat[link.material].linkBreak>0&&
+           !((scene.phase[link.a]&kFlagPinned)&&(scene.phase[link.b]&kFlagPinned))) {
+            ++damaged[tag-arcadeTargetFirst];++count;
+        }
+    }
+    // A stale/reset/corrupt mask cannot silently reduce a running contract.
+    for(unsigned i=0;i<arcadeTargetCount;++i)if(damaged[i]<brokenBonds[i]){
+        result=ArcadeResult::Invalid;return;
+    }
+    movedGrains=moved;brokenBonds=damaged;broken=count;moving=active;stock=loose;
+    if(!freeSmash){
+        const auto displaced=moved[0]+moved[1]+moved[2];
+        const unsigned engaged=(damaged[0]>0)+(damaged[1]>0)+(damaged[2]>0);
+        if(broken>=required&&engaged>=2&&displaced>=100)result=ArcadeResult::Cleared;
+        else if(elapsed>=arcadeDuration)result=ArcadeResult::Expired;
+    }
+}
 }

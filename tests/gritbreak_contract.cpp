@@ -132,6 +132,82 @@ int main() {
         return d.result;};
     require(dirtyExercise(0)==Result::Deposited&&dirtyExercise(tailLimit+1)==Result::Playing,
         "clean cargo eligible, actual receiver contamination prevents deposit");
+    // Arcade uses the same native links and identity-stable snapshots as the game,
+    // with a separate scoring contract. Synthetic samples are host-only evidence.
+    const auto yard=arcadeYard(), yardRepeat=arcadeYard();
+    require(yard.pos.size()>30000 && yard.pos.size()<50000 &&
+            yard.pos.size()==yard.source.size() && yard.pos.size()==yard.phase.size() &&
+            yard.pos.size()==yard.vel.size() && yard.substeps==24,"arcade native scene budget");
+    require(yardRepeat.source==yard.source && yardRepeat.phase==yard.phase &&
+            yardRepeat.pos.size()==yard.pos.size() && yardRepeat.links.size()==yard.links.size(),"deterministic arcade seed identity");
+    const auto closeVec=[](const Vec4&a,const Vec4&b){return a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w;};
+    require(std::equal(yard.pos.begin(),yard.pos.end(),yardRepeat.pos.begin(),closeVec),"exact arcade starting lattice and stock");
+    require(std::count(yard.source.begin(),yard.source.end(),arcadeStockId)==7500,"finite arcade stock");
+    ArcadeScore arc;arc.reset(yard,false);
+    require(arc.total>100000&&arc.required>0,"actual eligible link set");
+    const auto targets=arc.targetGrains;
+    require(targets[0]>7000&&targets[1]>7000&&targets[2]>6500,"three independent target walls");
+    std::array<unsigned,arcadeTargetCount> weakArc{}, pinsArc{};
+    for(size_t i=0;i<yard.pos.size();++i){
+        auto tag=yard.source[i]; const auto& q=yard.pos[i];
+        require(q.x-q.w>=bayMin.x-.002f&&q.x+q.w<=bayMax.x+.002f&&
+                q.z-q.w>=bayMin.z-.002f&&q.z+q.w<=bayMax.z+.002f&&
+                q.y-q.w>=-.002f&&q.y+q.w<bayMax.y+.002f,"native authored arena within chamber");
+        if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+arcadeTargetCount && (yard.phase[i]&kFlagPinned))
+            ++pinsArc[tag-arcadeTargetFirst];
+    }
+    std::vector<ParticleSample> samples;
+    for(size_t i=0;i<yard.pos.size();++i){
+        const auto& q=yard.pos[i];samples.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,yard.phase[i]&255u,yard.source[i]});
+    }
+    std::vector<uint32_t> bits((yard.links.size()+31)/32);
+    std::vector<size_t> rail,target0,target1;
+    for(size_t i=0;i<yard.links.size();++i){
+        const auto& l=yard.links[i];const auto tag=yard.source[l.a];
+        require(yard.source[l.b]==tag,"no scripted cross-wall link");
+        if(tag<arcadeTargetFirst||tag>=arcadeTargetFirst+arcadeTargetCount){rail.push_back(i);continue;}
+        weakArc[tag-arcadeTargetFirst]+=l.weaker!=0;
+        if(((yard.phase[l.a]&kFlagPinned)&&(yard.phase[l.b]&kFlagPinned)))continue;
+        if(tag==arcadeTargetFirst)target0.push_back(i);
+        if(tag==arcadeTargetFirst+1)target1.push_back(i);
+    }
+    require(std::all_of(weakArc.begin(),weakArc.end(),[](unsigned n){return n>1000;})&&
+            std::all_of(pinsArc.begin(),pinsArc.end(),[](unsigned n){return n>100;}),"grounded seam-bearing independent targets");
+    require(target0.size()==arc.totalBonds[0]&&target1.size()==arc.totalBonds[1],"scoring denominator counts authored eligible links");
+    arc.observe(yard,samples,bits,0);
+    require(arc.broken==0&&arc.moving==0&&arc.stock==7500&&arc.result==ArcadeResult::Active,"intact idle doesn't score");
+    for(auto i:rail)bits[i/32]|=1u<<(i%32);
+    arc.observe(yard,samples,bits,.1f);
+    require(arc.broken==0,"rail and irrelevant bonds cannot score");
+    for(size_t i=0;i<target0.size();++i)bits[target0[i]/32]|=1u<<(target0[i]%32);
+    for(auto& g:samples)if(g.source==arcadeTargetFirst&&!(yard.phase[g.id-1]&kFlagPinned)){
+        g.position.x+=.1f;g.velocity.x=.2f;
+    }
+    arc.observe(yard,samples,bits,.2f);
+    require(arc.broken==target0.size()&&arc.movedGrains[0]==targets[0]&&arc.result==ArcadeResult::Active,
+            "one wall is not entire contract even above bond goal");
+    arc.observe(yard,samples,bits,.3f);
+    require(arc.broken==target0.size(),"repeated observations can't duplicate credit");
+    bits[target1[0]/32]|=1u<<(target1[0]%32);
+    arc.observe(yard,samples,bits,.4f);
+    require(arc.broken==target0.size()+1&&arc.result==ArcadeResult::Cleared,"real multi-wall measured damage can complete");
+    arc.reset(yard,true);arc.observe(yard,samples,bits,100);
+    require(arc.result==ArcadeResult::Active&&arc.broken>0,"free smash has no contract win or time expiry");
+    arc.reset(yard,false);
+    require(arc.broken==0&&arc.moving==0&&arc.result==ArcadeResult::Active,"reset clears measured result");
+    std::fill(bits.begin(),bits.end(),0);
+    arc.observe(yard,samples,bits,arcadeDuration);
+    require(arc.result==ArcadeResult::Expired&&arc.broken==0,"timeout needs real target breaks");
+    arc.reset(yard,false);
+    auto duplicate=samples;duplicate[1]=duplicate[0];
+    arc.observe(yard,duplicate,bits,.1f);
+    require(arc.result==ArcadeResult::Invalid,"duplicate/missing stable identity invalidates observation");
+    arc.reset(yard,false);arc.observe(yard,samples,{},.1f);
+    require(arc.result==ArcadeResult::Invalid,"missing native link bitmap cannot score");
+    std::cout<<"Arcade Yard: "<<yard.pos.size()<<" actual starting grains, "<<yard.links.size()
+             <<" native links, "<<arc.total<<" eligible target bonds, "<<arc.required
+             <<" threshold, "<<targets[0]<<"/"<<targets[1]<<"/"<<targets[2]<<" movable target grains; host contract passed\n";
+
     std::cout << scene.pos.size() << " actual starting grains, " << scene.links.size()
               << " native bonds, " << weak << " weakened mortar bonds, " << cargo
               << " cargo grains; CPU contract passed\n";

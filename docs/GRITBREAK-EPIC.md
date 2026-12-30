@@ -1,6 +1,6 @@
 # GRITBREAK — The Arcade Mega-Destruction Epic
 
-**Active roadmap, owner decisions 30 Dec 2026.** Tracking [#2](https://github.com/techrote/GRITBREAK/issues/2); cumulative implementation [draft PR #1](https://github.com/techrote/GRITBREAK/pull/1). Planning only; all proposed mechanics below require actual implementation and qualification.
+**Active roadmap, owner decisions 30 Dec 2026.** Tracking [#2](https://github.com/techrote/GRITBREAK/issues/2); cumulative implementation [draft PR #1](https://github.com/techrote/GRITBREAK/pull/1). Stage A native Arcade Yard tranche delivered; the broader roster/arena plan remains to be implemented and qualified.
 
 ## 1. North star
 
@@ -14,7 +14,7 @@ The original compact CUDA/GDI presentation remains an appropriate lightweight di
 - A varied **roster**, not a single compulsory sphere.
 - Handcrafted individual rooms/arenas with replayable physical starts, not a continuous campaign map.
 - Scale real simulated particle/link activity and high-energy/complex interactions; no fake density via display upres, no invented frame-rate promise.
-- Preserve the current working prototype separately as selectable Legacy. Keep upstream editor and standalone game modes distinct. Do not imply the draft has completed any new roadmap item.
+- Preserve the current working prototype separately as selectable Legacy. Keep upstream editor and standalone game modes distinct. Distinguish proven native progress from roadmap goals; retain the Legacy caveats.
 
 ## 2. Verified starting point and constraints
 
@@ -31,10 +31,11 @@ Inspected head `42ac68207bfc59de3623a7856c141f67370e6a9f`, parent `f64d7bd590701
 ## 3. Multistage roadmap and acceptance
 
 ### A. Admit an actual arcade destruction mode (first playable increment)
+**Checkpoint:** Native Arcade Yard, selectable 4, free-smash F, initial existing heavyweight ram, real score and distinct low/boost native results implemented. Full machine-selector UI and manual evaluation remain open; advance Stage B roster/selector with independently authored high-count arena when the next wake qualifies this dependency. No need to repeat the native witness unchanged.
 - [ ] Distinct arcade selector or option beside Legacy rooms, machine selector with initial heavyweight ram, independently authored destructible stage and paused, fresh starts. Preserve all Legacy geometry, scoring predicates, control behavior, and standalone/default editor launch.
-- [ ] Expose readable acceleration, brake, speed/momentum, lift and impact intent without hidden impulses. Make overshoot and ejected debris materially affect what happens.
-- [ ] Start with a compact but dense linked brittle structure with deliberately separable weak seams, falling load and loose material. Its supports must hold in ordinary native rest. Real damage from collisions, real particle movement and native broken-link state determine the result. A high-energy ram impact and indirect collapse must look and behave substantially different from light contact.
-- [ ] Arcade objective measures actual broken tagged structure, moved material, or physically cleared target zone rather than requiring all cargo to settle. Keep existing Legacy predicate entirely intact. Define qualifying tags, denominators and thresholds at authored start; score only first qualified changes. Score on measured state/physical events, not duration or repeated keypresses. Outcome must distinguish success, partial score, time-up/lost and restart. Free-smash is not a fake target.
+- [x] Expose readable acceleration, brake, speed/momentum, lift and impact intent without hidden impulses. Make overshoot and ejected debris materially affect what happens.
+- [x] Start with a compact but dense linked brittle structure with deliberately separable weak seams, falling load and loose material. Its supports must hold in ordinary native rest. Real damage from collisions, real particle movement and native broken-link state determine the result. A high-energy ram impact and indirect collapse must look and behave substantially different from light contact.
+- [x] Arcade objective measures actual broken tagged structure, moved material, or physically cleared target zone rather than requiring all cargo to settle. Keep existing Legacy predicate entirely intact. Define qualifying tags, denominators and thresholds at authored start; score only first qualified changes. Score on measured state/physical events, not duration or repeated keypresses. Outcome must distinguish success, partial score, time-up/lost and restart. Free-smash is not a fake target.
 - **Stage A acceptance:** live native scene responds to ordinary controls, actual fracture and moved/debris identities drive displayed Arcade counters; untouched/no-hit or insufficient-impact control cannot falsely succeed; reset restores seed, machine and all observable target/score states. One meaningful representative run is enough to qualify the changed behavior; avoid grinding Legacy catch.
 - **Catchhouse known issue:** if actual hold recurs, the already-added diagnostic records per-observation fastest cargo ID, local/whole net speed, contact and clear ram. Fix only demonstrated root cause without speculative global changes; earlier damping/drag experiments were reverted. Do not spend entire epic re-running a known intermittent stale witness when Arcade work can proceed independently.
 

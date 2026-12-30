@@ -595,3 +595,47 @@ Scene gritbreak::tailingsVault(bool wet) {
     b.finishLinks();
     return std::move(b.s);
 }
+
+// Arcade Yard: three individually tagged native weak-seamed walls. Separate
+// lattices meet debris only through ordinary contact; no hidden trigger kills.
+Scene gritbreak::arcadeYard() {
+    Builder b;
+    b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;
+    b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Scree";
+    b.s.mat[0].color[0]=.44f;b.s.mat[0].color[1]=.37f;b.s.mat[0].color[2]=.29f;
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Brittle masonry";
+    b.s.mat[1].linkBreak=.047f;
+    b.s.mat[2]=presetByKey(10)->value();b.s.matName[2]="Concrete ribs";
+    b.s.mat[2].linkBreak=.065f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Pinned rail";
+    b.s.mat[3].color[0]=.20f;b.s.mat[3].color[1]=.43f;b.s.mat[3].color[2]=.47f;
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Ground-supported independent panels. Side lanes remain usable.
+    // First two walls are broad and staggered, third is taller/narrower.
+    for(unsigned lane=0;lane<arcadeTargetCount;++lane){
+        const float x=lane==0?-.34f:lane==1?.25f:.89f;
+        const int ny=lane==2?42:34;
+        const int nz=lane==2?33:47;
+        const float z=lane==0?-.10f:lane==1?.10f:0.f;
+        const unsigned mat=lane==2?2:1;
+        b.solid({x,.01f*(ny),z},5,ny,nz,mat,{},nullptr,
+            [](int,int y,int)->uint32_t{return y==0?kFlagPinned:0;},
+            [mat](int,int y,int z,int,int Y,int Z)->Builder::Bond{
+                return {mat,(y/7!=Y/7||(z+(y/7%2)*5)/10!=(Z+(Y/7%2)*5)/10)?.65f:1.f};
+            });
+        b.rough();
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+lane);
+    }
+    // Finite loose stock in the gaps: each physical hit can spill real debris
+    // into an adjacent wall or heave the stock up. No scripted spawn or cull.
+    b.wholeLayers=false;
+    b.sand(2500,{-.24f,0,-.40f},.15f,.40f);
+    b.sand(2500,{.35f,0,-.40f},.79f,.40f);
+    b.sand(2500,{1.00f,0,-.53f},1.47f,.53f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();
+    return std::move(b.s);
+}
