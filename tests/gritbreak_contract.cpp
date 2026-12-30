@@ -1,0 +1,75 @@
+// GPL-3.0-only. CPU checks for authored geometry and game rules, not GPU physics.
+#include "gritbreak.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+
+using namespace gritbreak;
+static void require(bool ok,const char* why) {
+    if (!ok) { std::cerr << why << '\n'; std::exit(1); }
+}
+int main() {
+    const auto scene=sluiceVault(), repeat=sluiceVault();
+    require(scene.pos.size()==scene.vel.size() && scene.pos.size()==scene.phase.size() &&
+            scene.pos.size()==scene.source.size(),"every grain needs valid identity");
+    require(scene.links.size()>1000 && scene.groupStart.back()==scene.links.size(),
+            "native link groups absent");
+    require(scene.pos.size()<30000 && scene.substeps==24,"unexpected initial budget");
+    auto cargo=std::count(scene.source.begin(),scene.source.end(),cargoId);
+    require(cargo>500,"missing cargo lattice");
+    std::vector<uint32_t> used(scene.pos.size());
+    uint32_t weak=0, cargoLinks=0;
+    for (size_t g=1;g<scene.groupStart.size();++g) {
+        for (auto i=scene.groupStart[g-1];i<scene.groupStart[g];++i) {
+            const auto& link=scene.links[i];
+            require(link.a<scene.pos.size() && link.b<scene.pos.size() && link.rest>0,
+                    "bad link endpoint");
+            require(used[link.a]!=g && used[link.b]!=g,"same-grain race in group");
+            used[link.a]=used[link.b]=uint32_t(g);
+            if (link.material==0 && link.weaker) ++weak;
+            if (scene.source[link.a]==cargoId) {
+                require(scene.source[link.b]==cargoId && scene.mat[link.material].linkBreak==0,
+                        "cargo supposed to stay linked");
+                ++cargoLinks;
+            }
+        }
+    }
+    require(weak>200 && cargoLinks>1000,"material groups are not authored");
+    require(repeat.pos.size()==scene.pos.size() && repeat.source==scene.source &&
+            repeat.phase==scene.phase && repeat.links.size()==scene.links.size(),
+            "repeat geometry identity differs");
+
+    Driver driver;
+    SimParams p;
+    driver.step(p,1,0,false,1.f/60,24);
+    require(p.ball && p.ballFrom.x==start.x && p.ballTo.x>start.x,"native sphere must sweep");
+    for (int i=0;i<120;++i) driver.step(p,1,1,false,1.f/60,24);
+    require(p.ballTo.x<=bayMax.x-ballRadius && p.ballTo.z<=bayMax.z-ballRadius &&
+            std::hypot(driver.velocity.x,driver.velocity.z)<=2.601f,"driver must be bounded");
+
+    const ParticleSample settled{1,{1.25f,.1f,0},{},.01f,1,cargoId};
+    auto exercise=[&](ParticleSample sample, uint32_t fractures, bool close=false) {
+        Driver d;
+        d.cargoCount=1;
+        if (close) d.position={1.08f,.15f,0};
+        for (int i=0;i<8;++i) d.observe({&sample,1},.0834f,fractures);
+        return d.result;
+    };
+    auto rubble=settled; rubble.source=1;
+    auto fast=settled; fast.velocity.x=.4f;
+    auto lost=settled; lost.position.z=2;
+    require(exercise(settled,1)==Result::Deposited,"settled real cargo should be accepted");
+    require(exercise(settled,0)==Result::Playing,"unbroken partition must not score");
+    require(exercise(settled,1,true)==Result::Playing,"ram must release cargo");
+    require(exercise(fast,1)==Result::Playing,"fast cargo must not score");
+    require(exercise(rubble,1)==Result::Lost,"debris must never score");
+    require(exercise(lost,1)==Result::Lost,"out-of-bounds cargo fails");
+    Driver expired;
+    expired.elapsed=deadline; expired.cargoCount=1;
+    expired.observe({&settled,1},.1f,1);
+    require(expired.result==Result::Expired,"timeout must offer retry");
+    std::cout << scene.pos.size() << " actual starting grains, " << scene.links.size()
+              << " native bonds, " << weak << " weakened mortar bonds, " << cargo
+              << " cargo grains; CPU contract passed\n";
+}

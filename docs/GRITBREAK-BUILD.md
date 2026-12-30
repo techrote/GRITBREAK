@@ -1,6 +1,6 @@
 # Build and verify GRITBREAK
 
-This seed remains the unmodified Granularity runtime, not a GRITBREAK binary. Start from [the upstream source build guide](SOURCE.txt) and [Windows controls and memory profile](WINDOWS.txt). The upstream engine pin is cbdf62260417525539e553c23d2a40378c68aca9.
+This repository retains the Granularity runtime and adds an opt-in GRITBREAK mode. No native GRITBREAK binary is attached to this milestone. Start from [the upstream source build guide](SOURCE.txt) and [Windows controls and memory profile](WINDOWS.txt). The upstream engine pin is cbdf62260417525539e553c23d2a40378c68aca9.
 
 ## Windows native baseline
 
@@ -16,11 +16,15 @@ git submodule update --init --recursive
 cmake -S . -B build-gritbreak-sm75 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=75
 cmake --build build-gritbreak-sm75
 ctest --test-dir build-gritbreak-sm75 --output-on-failure -R "fracture|colliders|viewer-timeline"
-.\build-gritbreak-sm75\bin\sand-sim.exe --low-memory 1
+.\build-gritbreak-sm75\bin\sand-sim.exe --gritbreak 1 --low-memory 1
 ```
 
 These native commands are proposed verification steps, not certification that this repo's setup has been compiled on that GPU. Keep GPU test scope targeted; viewer tests may require Vulkan and some tests actually execute GPU kernels. A compile alone is not proof of a playable room.
 
-## First gameplay measurement
+## Sluice Vault qualification
 
-Start around 50,000 simulated grains, render enhancement off, and note the real GPU/driver, solver substeps, actual simulated grain cap, resolution, frame and simulation timings at rest and during a collapse. Observe the busiest event, not just the empty chamber. Record any video upres or render count separately and use Low memory mode on constrained devices. Tune only what measurably hurts the loop, keeping full-resolution physics where it matters to the puzzle.
+First run `bash scripts/check-gritbreak-host.sh` (Linux with a C++20 compiler). It compiles the same controller and authored scene that the viewer uses, checks real seed topology and source tags, and exercises receiver logic using synthetic GPU readback samples. It does not execute the GPU kernels or prove a winnable room.
+
+On native Windows, confirm that the game opens separately from the editor and that its HUD and minimap track the actual ram and cargo. Ram through the amber mortar; fragments should fall where the actual solver carries them. Push the gold cargo fully into the teal bay. Back the ram out and let the cargo settle; only then should the receiver register success. In a second run, block the cargo or push it out of bounds; it should not score. Retry and verify the original geometry, timer, and cargo are restored. Launch without the option and confirm the editor still opens.
+
+Record the hardware, driver, resolution, memory mode, involved simulated grains (do not substitute render-only particles), frame time and simulation time at rest and during fracture/cargo recovery. Capture the winning attempt and any failed line before tuning. See the [milestone journal](GRITBREAK-JOURNAL.md).

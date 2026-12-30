@@ -215,7 +215,7 @@ foreach(name file IN ZIP_LISTS blender_names blender_files)
   string(APPEND blender_builder "static constexpr char ${name}[] = R\"GRAN(${text})GRAN\";\n")
 endforeach()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/blender_builder.h" CONTENT "${blender_builder}")
-set(viewer_sources src/timeline.cpp src/renderer.cpp src/particle_ui.cpp src/ui.cpp src/progress.cpp src/export_blender.cpp src/export_skins.cpp
+set(viewer_sources src/gritbreak.cpp src/timeline.cpp src/renderer.cpp src/particle_ui.cpp src/ui.cpp src/progress.cpp src/export_blender.cpp src/export_skins.cpp
   ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp
   ${IMGUI}/backends/imgui_impl_glfw.cpp ${IMGUI}/backends/imgui_impl_vulkan.cpp)
 add_executable(sand-sim src/main.cpp ${viewer_sources})

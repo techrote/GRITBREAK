@@ -2,7 +2,9 @@
 
 **Roll a heavy magnetic demolition sphere into industrial vaults. Break the right supports, route the rubble, and bring the salvage home.**
 
-GRITBREAK is a planned Windows physics puzzle game built on [Granularity](https://github.com/msa206/Granularity). This checkout contains the original working simulation and VFX editor plus the game design. **The GRITBREAK game mode is not yet implemented.** Existing downloads and controls in the [Granularity guide](GRANULARITY.md) are for the simulator, not the game.
+GRITBREAK is a Windows physics puzzle project built on [Granularity](https://github.com/msa206/Granularity). The Sluice Vault milestone adds an opt-in game mode to the source; native playability and packaging still need qualification. Existing downloads in the [Granularity guide](GRANULARITY.md) are for the simulator, not GRITBREAK.
+
+Start a source-built viewer with `sand-sim.exe --gritbreak 1 --low-memory 1`. Use **WASD / arrows** to drive the ram, **Space** to brake, and **R** to retry. Fracture the vault partition, push the gold cargo into the teal receiver, then back off and let it settle. This first room uses shunting, not magnetic towing. Launch without `--gritbreak` for the unchanged editor entry point.
 
 ## The game
 
@@ -14,7 +16,7 @@ In a compact vault, survey the walls, braces, deposit bay and debris traps. Buil
 
 Game style: dark, work-worn mining infrastructure, hammered metal and visible load-bearing ribs, hard work lights, distinct gold salvage. Keep the target, moving ball and routes readable through the fragments. No multiplayer or release claim at this stage.
 
-[Project plan](docs/GRITBREAK-PLAN.md) · [Build and validation](docs/GRITBREAK-BUILD.md) · [Upstream Granularity guide](GRANULARITY.md)
+[Project plan](docs/GRITBREAK-PLAN.md) · [Build and validation](docs/GRITBREAK-BUILD.md) · [Milestone journal](docs/GRITBREAK-JOURNAL.md) · [Upstream Granularity guide](GRANULARITY.md)
 
 ## Foundation and licensing
 

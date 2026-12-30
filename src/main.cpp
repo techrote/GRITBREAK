@@ -1,6 +1,7 @@
 // GPL-3.0-only. See LICENSING.md for the section 7 runtime linking permission.
 // Window, camera, mouse and the panels around the 3D view.
 #include "catalog.h"
+#include "gritbreak.h"
 #include "fatal.h"
 #include "cancel.h"
 #include "hardware.h"
@@ -134,6 +135,12 @@ struct Selection {
 };
 
 struct App : ProjectSettings {
+    bool vaultMode=false, vaultRetry=false;
+    gritbreak::Driver vault;
+    std::vector<ParticleSample> vaultGrains;
+    float vaultObserve=0;
+    float vaultX=0, vaultZ=0;
+    bool vaultBrake=false;
     bool holding = false;                  // ball or pour active
     float holdHeight = 0;                  // plane the held tool slides on
     Vec3 holdAt{};                         // where the mouse points on that plane
@@ -736,6 +743,95 @@ struct App : ProjectSettings {
         mapped = useRam;
     }
 
+    void startVault() {
+        vaultMode = true;
+        keepFrames = false;
+        loop = false;
+        surfaces = false;
+        split = 1;
+        scene = gritbreak::sluiceVault();
+        const auto count=uint32_t(scene.pos.size());
+        allocate(count,false);
+        sim.load(scene,true,{count,false,.01f,false});
+        vault.cargoCount=uint32_t(std::count(scene.source.begin(),scene.source.end(),gritbreak::cargoId));
+        substeps=scene.substeps;
+        rMax=.01f;
+        usedMask=initialMask=(1u<<scene.matCount)-1u;
+        cam.target={.05f,.15f,0};
+        cam.yaw=.06f; cam.pitch=.82f; cam.dist=3.85f;
+        refreshVault();
+    }
+
+    void refreshVault() {
+        const auto count=vault.cargoCount;
+        vault={};
+        vault.cargoCount=count;
+        vault.cargo={.55f,.132f,0};
+        vaultObserve=0;
+        params={};
+        std::copy_n(scene.mat,kMaxMaterials,params.mat);
+        vault.step(params,0,0,false,0,substeps);
+        ballRadius=gritbreak::ballRadius;
+        clock={};
+        timeRun=timeWanted=0;
+        paused=false;
+    }
+
+    void drawVault(float fps) {
+        const ImGuiIO& io=ImGui::GetIO();
+        const bool focused=glfwGetWindowAttrib(window,GLFW_FOCUSED)!=0;
+        auto key=[&](int a,int b) { return focused && !io.WantTextInput &&
+            (glfwGetKey(window,a)==GLFW_PRESS || glfwGetKey(window,b)==GLFW_PRESS); };
+        vaultX=float(key(GLFW_KEY_D,GLFW_KEY_RIGHT))-float(key(GLFW_KEY_A,GLFW_KEY_LEFT));
+        vaultZ=float(key(GLFW_KEY_S,GLFW_KEY_DOWN))-float(key(GLFW_KEY_W,GLFW_KEY_UP));
+        vaultBrake=key(GLFW_KEY_SPACE,GLFW_KEY_SPACE);
+        if (focused && ImGui::IsKeyPressed(ImGuiKey_R,false)) vaultRetry=true;
+        ImGui::SetNextWindowPos({16,16},ImGuiCond_Always);
+        ImGui::SetNextWindowSize({std::min(342.f,io.DisplaySize.x-32),0},ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(.93f);
+        constexpr ImGuiWindowFlags flags=ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
+        if (ImGui::Begin("##SluiceVault",nullptr,flags)) {
+            ImGui::TextColored({.42f,.83f,.85f,1},"GRITBREAK  /  SLUICE VAULT");
+            ImGui::Separator();
+            using gritbreak::Result;
+            using namespace gritbreak;
+            switch(vault.result) {
+            case Result::Playing:
+                if (!vault.breaks) ImGui::TextUnformatted("01   Breach the brick partition");
+                else if (vault.dwell>0) ImGui::TextUnformatted("03   Checking settled cargo");
+                else ImGui::TextUnformatted("02   Push the gold core into the teal bay");
+                ImGui::TextWrapped("Back the ram away so the entire core can settle.");
+                break;
+            case Result::Deposited: ImGui::TextColored({.45f,1.f,.70f,1},"SALVAGE SECURED"); break;
+            case Result::Lost: ImGui::TextColored({1.f,.50f,.35f,1},"CORE LOST  /  Retry the vault"); break;
+            case Result::Expired: ImGui::TextColored({1.f,.65f,.35f,1},"SHIFT OVER  /  Retry the vault"); break;
+            }
+            const ImVec2 at=ImGui::GetCursorScreenPos(), size={ImGui::GetContentRegionAvail().x,87};
+            auto map=[&](float x,float z)->ImVec2 {
+                return {at.x+(x-bayMin.x)/(bayMax.x-bayMin.x)*size.x,
+                        at.y+(z-bayMin.z)/(bayMax.z-bayMin.z)*size.y};
+            };
+            auto* dl=ImGui::GetWindowDrawList();
+            dl->AddRectFilled(at,{at.x+size.x,at.y+size.y},IM_COL32(16,25,32,255),4);
+            dl->AddRectFilled(map(catchMin.x,catchMin.z),map(catchMax.x,catchMax.z),IM_COL32(38,118,114,255));
+            // Ghost the authored wall line after fracture; not a map of live debris.
+            dl->AddLine(map(0,bayMin.z),map(0,bayMax.z),
+                vault.breaks ? IM_COL32(93,71,66,230) : IM_COL32(202,120,84,255),2);
+            dl->AddCircleFilled(map(vault.cargo.x,vault.cargo.z),4,IM_COL32(255,200,96,255));
+            dl->AddCircleFilled(map(vault.position.x,vault.position.z),6,IM_COL32(159,213,240,255));
+            ImGui::Dummy(size);
+            ImGui::ProgressBar(std::clamp(vault.dwell/requiredDwell,0.f,1.f),{-1,0},"Core settling");
+            ImGui::Text("%.1f m/s  |  %.0fs left  |  %u broken links",
+                std::hypot(vault.velocity.x,vault.velocity.z),std::max(0.f,deadline-vault.elapsed),vault.breaks);
+            ImGui::TextDisabled("WASD / arrows   |   Space brake   |   R retry");
+            if (ImGui::Button("Retry vault")) vaultRetry=true;
+            ImGui::SameLine(); ImGui::TextDisabled("%.0f FPS  /  %u grains",fps,sim.count());
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape,false)) glfwSetWindowShouldClose(window,1);
+        }
+        ImGui::End();
+    }
+
     void resetPlayback() {
         if (!custom && projectPath.empty()) { restart(true); return; }
         if (editing) return;
@@ -1286,6 +1382,11 @@ struct App : ProjectSettings {
         clock.tick(realDt, speed);
         timeWanted += paused || !player.live ? 0 : realDt * speed;
         renderer->waitDrawn();             // from here on the GPU is all ours
+        if (vaultMode && std::exchange(vaultRetry,false)) {
+            sim.finish();
+            sim.reset();
+            refreshVault();
+        }
         const auto start = std::chrono::steady_clock::now();
         pictureMs = std::chrono::duration<float, std::milli>(start - std::exchange(pictureDone, start)).count();
         auto spent = [&] { return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count(); };
@@ -1335,7 +1436,18 @@ struct App : ProjectSettings {
             if (!stage() || begun) break;  // no more than one step ahead of the picture that waits
             const int steps = advance(budget);
             if (!steps) break;
-            applyTool(steps);
+            if (vaultMode) {
+                // The previous GPU step is complete here. Witness real cargo
+                // samples at 12 Hz of simulation time rather than per draw.
+                if (vaultObserve >= .0833f && vault.result==gritbreak::Result::Playing) {
+                    sim.snapshot(vaultGrains);
+                    vault.observe(vaultGrains,vaultObserve,s.brokenLinks);
+                    vaultObserve=0;
+                }
+                const float dt=steps*params.dt;
+                vault.step(params,vaultX,vaultZ,vaultBrake,dt,substeps);
+                vaultObserve+=dt;
+            } else applyTool(steps);
             simulate(steps, true);
             stepped = begun = true;
         }
@@ -2662,13 +2774,14 @@ int wmain(int argc, wchar_t** argv) try {
     float seconds = 2.0f;
     int width = 1920, height = 1080, preset = 0, grains = 250000, colorMode = 0, demo = 0, stress = 0, split = 1;
     float yaw = 0.6f, pitch = 0.42f, zoom = 1.0f, scale = 1.0f, uiScale = 1.0f;
-    bool panel = true, surfaces = false, keepFrames = true;
+    bool panel = true, surfaces = false, keepFrames = true, vaultMode = false;
     bool lowMemory = false, grainsSet = false, scaleSet = false;
     double frame = -1;
     for (int i = 1; i + 1 < argc; i += 2) {
         std::string k = utf8(argv[i]), value = utf8(argv[i+1]);
         const char* v = value.c_str();
-        if (k == "--shot") shot = v;
+        if (k == "--gritbreak") vaultMode = atoi(v) != 0;
+        else if (k == "--shot") shot = v;
         else if (k == "--export-blend") output.destination=argv[i+1];
         else if (k == "--blender") output.executable=argv[i+1];
         else if (k == "--blend-frames") output.frames=atoi(v);
@@ -2702,6 +2815,12 @@ int wmain(int argc, wchar_t** argv) try {
         else { fprintf(stderr, "Unknown option %s\n", k.c_str()); return 1; }
     }
 
+    if (vaultMode && (!shot.empty() || stress || demo || !openFile.empty() || !saveFile.empty() ||
+                      !imports.empty() || !output.destination.empty())) {
+        fprintf(stderr,"--gritbreak is a separate interactive mode, not an editor or batch capture.\n");
+        return 1;
+    }
+    if (vaultMode) title="GRITBREAK | Sluice Vault";
     setFatalQuiet(!shot.empty() || stress);
     logUnhandledExceptions();
     Hardware hw;
@@ -2738,7 +2857,7 @@ int wmain(int argc, wchar_t** argv) try {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
-    const std::string layoutFile = window && !stress ? layoutPath() : "";   // tests always start from the usual layout
+    const std::string layoutFile = window && !stress && !vaultMode ? layoutPath() : "";   // tests always start from the usual layout
     io.IniFilename = layoutFile.empty() ? nullptr : layoutFile.c_str();
     if (window) ImGui_ImplGlfw_InitForVulkan(window, true);
 
@@ -2768,7 +2887,11 @@ int wmain(int argc, wchar_t** argv) try {
         // Read the preference before allocating the first scene. A command-line request is temporary.
         if (io.IniFilename) ImGui::LoadIniSettingsFromDisk(io.IniFilename);
         app->memory.low = lowMemory || app->lowMemorySetting.value_or(memory.low);
-        if (!openFile.empty()) {
+        if (vaultMode) {
+            app->memory.low=true;
+            ren.prepareShadows(app->memory.shadowSize());
+            app->startVault();
+        } else if (!openFile.empty()) {
             ren.prepareShadows(app->memory.shadowSize());
             app->openProject(openFile);
         } else if (imports.empty()) {
@@ -2802,7 +2925,7 @@ int wmain(int argc, wchar_t** argv) try {
             if (!app->buildParticles()) fatal("%s",app->warning.c_str());
             app->paused=false;
         }
-        if (openFile.empty()) {
+        if (!vaultMode && openFile.empty()) {
             app->cam.yaw = yaw;
             app->cam.pitch = pitch;
             app->cam.dist *= zoom;
@@ -2810,11 +2933,11 @@ int wmain(int argc, wchar_t** argv) try {
 
         if (window) {
             glfwSetWindowUserPointer(window, app.get());
-            glfwSetDropCallback(window, [](GLFWwindow* w, int count, const char** paths) {
+            if (!vaultMode) glfwSetDropCallback(window, [](GLFWwindow* w, int count, const char** paths) {
                 auto* state=static_cast<App*>(glfwGetWindowUserPointer(w));
                 for (int i=0; i<count; ++i) state->dropped.push_back(std::filesystem::u8path(paths[i]));
             });
-            app->settle(0);
+            if (!vaultMode) app->settle(0);
             if (stress < 4) glfwShowWindow(window);
             auto last = std::chrono::steady_clock::now();
             float fps = 60, usual = 1.0f / 60;   // the time between frames, which can be uneven
@@ -2856,10 +2979,13 @@ int wmain(int argc, wchar_t** argv) try {
                 ImGui_ImplVulkan_NewFrame();
                 ImGui_ImplGlfw_NewFrame();
                 ImGui::NewFrame();
-                app->dock(fps);
-                app->keys();
-                app->mouse();
-                app->panels(ren.gpuMs());
+                if (vaultMode) app->drawVault(fps);
+                else {
+                    app->dock(fps);
+                    app->keys();
+                    app->mouse();
+                    app->panels(ren.gpuMs());
+                }
                 ImGui::Render();
 
                 if (stress == 5) {

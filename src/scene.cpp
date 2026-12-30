@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "gritbreak.h"
 #include "cancel.h"
 #include "catalog.h"
 #include "flesh.h"
@@ -462,5 +463,48 @@ Scene buildScene(Preset preset, uint32_t grains, uint32_t seed, bool packWall, b
     b.s.substeps = hasDrySand(preset) ? presetByKey(1)->stepsFor(R, fasterSand) :
         preset == Preset::Mud ? presetByKey(13)->stepsFor(R) :
         preset == Preset::Flesh ? presetByKey(16)->stepsFor(R) : 20;
+    return std::move(b.s);
+}
+
+// Sluice Vault uses the same lattice and colored native link passes as Shatter.
+// A pinned outer jamb can hold the cold start without pinning the center.
+Scene gritbreak::sluiceVault() {
+    Builder b;
+    b.s.boxMin=bayMin; b.s.boxMax=bayMax;
+    b.s.ground=true; b.s.substeps=24;
+    b.s.matCount=4;
+    b.s.mat[0]=presetByKey(4)->value(); b.s.matName[0]="Sluice wall";
+    b.s.mat[0].color[0]=.53f; b.s.mat[0].color[1]=.29f; b.s.mat[0].color[2]=.20f;
+    b.s.mat[0].linkBreak=.047f;
+    b.s.mat[1]=presetByKey(5)->value(); b.s.matName[1]="Cargo core";
+    b.s.mat[1].color[0]=.98f; b.s.mat[1].color[1]=.66f; b.s.mat[1].color[2]=.20f;
+    b.s.mat[1].density=1.45f; b.s.mat[1].friction=.21f;
+    b.s.mat[2]=presetByKey(5)->value(); b.s.matName[2]="Iron rails";
+    b.s.mat[2].color[0]=.12f; b.s.mat[2].color[1]=.48f; b.s.mat[2].color[2]=.49f;
+    b.s.mat[3]=presetByKey(1)->value(); b.s.matName[3]="Scree";
+    b.s.mat[3].color[0]=.37f; b.s.mat[3].color[1]=.32f; b.s.mat[3].color[2]=.27f;
+    b.solid({0,.31f,0},5,31,65,0,{},nullptr,
+        [](int,int y,int z)->uint32_t { return y==0 || z<2 || z>62 ? kFlagPinned : 0; },
+        [](int,int y,int z,int,int Y,int Z) -> Builder::Bond {
+            // Thin mortar planes create meaningful fracture lines, not pre-cut chunks.
+            return {0, (y/7!=Y/7 || (z+(y/7%2)*5)/10!=(Z+(Y/7%2)*5)/10) ? .63f : 1.f};
+        });
+    b.rough();
+    b.s.source.resize(b.s.pos.size(),1);
+    b.solid({.55f,.132f,0},13,13,13,1,{},sphere);
+    b.round();
+    b.s.source.resize(b.s.pos.size(),cargoId);
+    const auto pin=[](int,int,int)->uint32_t { return kFlagPinned; };
+    for (float z : {-.665f,.665f})
+        b.solid({.08f,.09f,z},145,9,2,2,{},nullptr,pin);
+    for (float z : {-.288f,.288f})
+        b.solid({1.285f,.075f,z},23,7,2,2,{},nullptr,pin);
+    b.solid({1.505f,.115f,0},2,11,29,2,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // A shallow shoulder of loose stock leaves the centerline unobstructed.
+    b.sand(300, {-.72f,0,-.60f},-.22f,-.32f);
+    b.sand(300, {-.72f,0,.32f},-.22f,.60f);
+    b.s.source.resize(b.s.pos.size(),4);
+    b.finishLinks();
     return std::move(b.s);
 }
