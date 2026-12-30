@@ -1,6 +1,8 @@
 # GRITBREAK
 
-**Roll a heavy magnetic demolition sphere into industrial vaults. Break the right supports, route the rubble, and bring the salvage home.**
+**Unleash arcade-scale demolition with a roster of industrial machines and handcrafted destructible arenas.**
+
+**Development direction (30 Dec 2026):** [Arcade mega-destruction epic and roadmap](docs/GRITBREAK-EPIC.md) · [Tracking issue #2](https://github.com/techrote/GRITBREAK/issues/2). Huge native structural cascades, moving piles, distinct machine handling and repeatable arenas are the next milestones. The working three-vault foundation described below remains the current playable Legacy prototype; the new machines and arenas are design goals, not shipped features.
 
 GRITBREAK is a Windows physics puzzle project built on [Granularity](https://github.com/msa206/Granularity). The Sluice Vault milestone includes a compact standalone native CUDA Windows game and an opt-in game mode in the original Vulkan viewer; hands-on qualification of both entry points remains open. Existing downloads in the [Granularity guide](GRANULARITY.md) are for the simulator, not GRITBREAK.
 

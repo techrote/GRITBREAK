@@ -1,5 +1,7 @@
 # GRITBREAK project plan
 
+> The original Sluice Vault foundation below is retained for compatibility and historical context. The owner selected a new direction on 30 Dec 2026: **arcade mega-destruction, a machine roster, and individually resettable arenas**. The active multistage roadmap and scheduled implementation contract are now [GRITBREAK-EPIC.md](GRITBREAK-EPIC.md) and [issue #2](https://github.com/techrote/GRITBREAK/issues/2). Do not treat the original small-room/salvage scope as the ceiling for new development; keep the three qualified Legacy vaults independently playable.
+
 ## Player contract
 
 **Survey → build speed → break → recover → deposit → retry or move on.** Make it fun within one small, legible chamber before increasing world size or particle count. The player controls the sphere continuously and lives with the geometry it leaves behind. Strike placement and retained momentum should matter more than count of impacts. The clean strike is usually not the biggest strike.
