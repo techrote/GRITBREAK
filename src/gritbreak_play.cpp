@@ -142,6 +142,18 @@ struct Projection {
 std::wstring decimal(float f){
     wchar_t buf[40]{}; swprintf_s(buf,L"%.1f",f); return buf;
 }
+const wchar_t* gateLabel(ReceiverGate gate){
+    switch(gate){
+        case ReceiverGate::OpenLip:return L"BREAK THE LIP";
+        case ReceiverGate::SeatCargo:return L"SEAT ALL CARGO";
+        case ReceiverGate::FabricContact:return L"NEEDS FABRIC SUPPORT";
+        case ReceiverGate::Contamination:return L"CLEAR TAILINGS";
+        case ReceiverGate::Withdraw:return L"WITHDRAW RAM";
+        case ReceiverGate::Settle:return L"WAIT FOR SETTLE";
+        case ReceiverGate::Dwell:return L"SECURING SALVAGE";
+    }
+    return L"";
+}
 void render(Bitmap& b,const Run& r,bool top,bool boost){
     const int w=b.w,h=b.h;
     b.clear(RGB(14,19,23));
@@ -168,6 +180,14 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     const auto footprint=p(r.driver.position.x,0,r.driver.position.z);
     const auto elevated=a.point(r.driver.position);
     if(!top)b.line(footprint,elevated,RGB(92,144,149),2);
+    // Actual drive direction and quarter-second velocity cue (current velocity, not a predicted stopping distance).
+    const float vx=r.driver.velocity.x, vz=r.driver.velocity.z;
+    if(std::hypot(vx,vz)>.025f){
+        const auto end=p(r.driver.position.x+vx*.25f,0,r.driver.position.z+vz*.25f);
+        b.line(footprint,end,boost?RGB(243,145,77):RGB(117,211,212),3);
+        b.line({end.x-3,end.y-3},{end.x+3,end.y+3},RGB(152,221,221),2);
+        b.line({end.x-3,end.y+3},{end.x+3,end.y-3},RGB(152,221,221),2);
+    }
     // Actual-particle depth ordering, includes the driven collider as one sprite.
     struct Entry{float depth;const ParticleSample* grain;};
     std::vector<Entry> draw;draw.reserve(r.sample.size()+1);
@@ -196,6 +216,12 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.line({ball.x,ball.y-32},{ball.x,ball.y-52},RGB(141,218,224),2);
     b.line({cargo.x,cargo.y-17},{cargo.x,cargo.y-35},RGB(243,187,71),2);
     b.fill(0,0,w,103,RGB(20,27,32));b.line({0,102},{w,102},RGB(62,82,88));
+    const int tabStart=w-255;
+    for(int i=1;i<=3;++i){
+        int x=tabStart+(i-1)*80;
+        b.fill(x,12,74,22,i==r.level?RGB(42,95,91):RGB(35,49,53));
+        b.text(x+8,14,i==1?L"1 SLUICE":i==2?L"2 NET":L"3 MUD",RGB(185,219,215),12,FW_BOLD);
+    }
     b.text(20,12,r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
     b.text(20,43,L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
     b.text(20,64,L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1 / 2 / 3  Vault     Esc  Exit",RGB(154,183,185),15);
@@ -206,20 +232,21 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         r.paused?L"READY / PAUSED":r.driver.tailings&&r.driver.tailInCatch>tailLimit?L"CONTAMINATED / CLEAR BAY":L"EXCAVATING";
     COLORREF c=state==Result::Deposited?RGB(101,230,174):state==Result::Lost||state==Result::Expired?RGB(255,112,87):RGB(240,194,99);
     b.text(20,y+10,status,c,20,FW_BOLD);
-    b.text(20,y+37,L"Cargo seated "+std::to_wstring(r.seated)+L" / "+std::to_wstring(r.driver.cargoCount)+
-        L"      Fractured bonds "+std::to_wstring(r.driver.breaks)+L"      Sim "+decimal(r.driver.elapsed)+L" s",RGB(205,221,221),16);
-    b.text(20,y+64,state!=Result::Playing?L"Press R to retry.":r.driver.tailings?
-        (r.driver.tailInCatch>tailLimit?L"Too much tailings in the teal bay. Clear the bay or retry.":L"Use the marked dry-side guide. Avoid pushing brown tailings into the teal bay."):
-        r.driver.catchhouse?
-        (r.seated<r.driver.cargoCount?L"Shunt the gold off the shelf onto the fabric.":L"Withdraw and let the suspended fabric catch settle."):
-        r.driver.breaks==0?L"Break the partition with a controlled shunt.":
-        r.seated<r.driver.cargoCount?L"Push the gold salvage into the teal receiver.":L"Back the ram away and let the cargo settle.",RGB(135,172,175),15);
-    int bx=std::max(w-230,20);
+    const int bx=std::max(w-237,20);
+    const float ratio=r.driver.cargoCount?float(r.seated)/r.driver.cargoCount:0.f;
+    b.fill(20,y+40,bx-39,6,RGB(48,62,64));
+    b.fill(20,y+40,int((bx-39)*std::clamp(ratio,0.f,1.f)),6,RGB(224,174,65));
+    b.text(20,y+49,L"Cargo "+std::to_wstring(r.seated)+L" / "+std::to_wstring(r.driver.cargoCount)+
+        L"    Bonds "+std::to_wstring(r.driver.breaks)+L"    "+decimal(r.driver.elapsed)+L" s",RGB(205,221,221),15);
+    b.text(20,y+72,state!=Result::Playing?L"R retry  /  1-3 select vault":r.paused?L"Enter to begin  /  Q E lift  /  Tab survey":
+        std::wstring(L"NEXT: ")+gateLabel(r.driver.receiverGate()),RGB(135,172,175),14,FW_BOLD);
     b.fill(bx,y+16,199,7,RGB(48,62,64));
     b.fill(bx,y+16,int(199*std::min(1.f,r.driver.dwell/requiredDwell)),7,RGB(83,211,153));
     const float speed=std::hypot(r.driver.velocity.x,r.driver.velocity.z);
     b.text(bx,y+31,L"LIFT "+decimal((r.driver.position.y-(r.driver.catchhouse?catchStart.y:ballRadius))*100)+L" cm / "+decimal(speed)+L" m/s",RGB(156,218,221),14,FW_BOLD);
     b.text(bx,y+51,r.driver.tailings?L"TAILINGS "+std::to_wstring(r.driver.tailInCatch)+L" / "+std::to_wstring(tailLimit)+L" MAX":r.driver.catchhouse?L"NET SAG "+decimal(r.driver.netSag*100)+L" cm":boost?L"IMPACT BOOST":L"PRECISION DRIVE",boost?RGB(248,139,83):RGB(153,183,186),14);
+    b.text(bx,y+72,L"RAM "+std::wstring(r.driver.ramClear?L"CLEAR":L"NEAR CARGO")+L"  /  "+(r.driver.cargoSlow?L"STILL":L"MOVING"),
+        r.driver.ramClear&&r.driver.cargoSlow?RGB(101,230,174):RGB(240,194,99),12,FW_BOLD);
 }
 struct Window {
     Run run;
@@ -405,11 +432,14 @@ int witness(){
     if(!b.save("grit-start.bmp"))return 10;
     r.paused=false;
     unsigned midBreaks=0;
+    std::array<bool,7> gates{};
+    gates[size_t(r.driver.receiverGate())]=true;
     for(int t=0;t<750&&r.driver.result==Result::Playing;++t){
         const float target=.90f;
         float x=t<60?0:t<350?std::clamp((target-r.driver.position.x)*3.f,-.24f,.24f):t<410?-.5f:0;
         bool brake=t<60||t>=410||(t<350&&t>=60&&std::abs(target-r.driver.position.x)<.018f);
         r.advance(x,0,brake);
+        gates[size_t(r.driver.receiverGate())]=true;
         if(t==240){render(b,r,false,false); if(!b.save("grit-fracture.bmp"))return 11; midBreaks=r.driver.breaks;}
     }
     render(b,r,true,false);
@@ -422,13 +452,14 @@ int witness(){
     r.reset();
     const bool reset=r.paused&&r.ticks==0&&r.driver.breaks==0&&r.seated==0&&std::abs(r.driver.cargo.x-.55f)<.001f;
     report<<"reset="<<reset<<" cargo="<<r.driver.cargo.x<<"\n";
+    report<<"observed gates "; for(bool g:gates)report<<g; report<<"\n";
     r.paused=false;
     for(int t=0;t<240&&r.driver.result==Result::Playing;++t)r.advance(t<60?0.f:1.f,0,t<60);
     const bool fastNotDeposited=r.driver.result!=Result::Deposited;
     report<<"full_throttle_result="<<int(r.driver.result)<<" ticks="<<r.ticks<<" broken="<<r.driver.breaks<<" seated="<<r.seated<<"/"<<r.driver.cargoCount<<" bad="<<r.sim.stats().badParticles<<"\n";
     render(b,r,false,true);
     if(!b.save("grit-full-throttle.bmp"))return 14;
-    return valid&&reset&&fastNotDeposited?0:13;
+    return valid&&reset&&fastNotDeposited&&gates[size_t(ReceiverGate::OpenLip)]&&gates[size_t(ReceiverGate::SeatCargo)]&&gates[size_t(ReceiverGate::Dwell)]?0:13;
 }
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{

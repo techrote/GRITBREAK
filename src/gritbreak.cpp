@@ -28,6 +28,16 @@ void Driver::step(SimParams& p, float x, float z, bool brake, float dt, int subs
     p.ballFrom = from; p.ballTo = position;
 }
 
+ReceiverGate Driver::receiverGate() const {
+    if(tailings && tailInCatch>tailLimit) return ReceiverGate::Contamination;
+    if(!catchhouse && !breaks) return ReceiverGate::OpenLip;
+    if(!cargoCount || seated!=cargoCount) return ReceiverGate::SeatCargo;
+    if(catchhouse && !netContact) return ReceiverGate::FabricContact;
+    if(!ramClear) return ReceiverGate::Withdraw;
+    if(!cargoSlow) return ReceiverGate::Settle;
+    return ReceiverGate::Dwell;
+}
+
 void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t broken) {
     if (result != Result::Playing) return;
     breaks = broken;
@@ -52,7 +62,8 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
     if (lost || found!=cargoCount || !found) { result=Result::Lost; return; }
     cargo={center.x/found,center.y/found,center.z/found};
     // Requiring the ram to back away rejects a cargo merely held against the pocket.
-    const bool clear=std::hypot(position.x-cargo.x,position.z-cargo.z) > ballRadius+.145f;
+    ramClear=std::hypot(position.x-cargo.x,position.z-cargo.z) > ballRadius+.145f;
+    cargoSlow=slow;
     netContact=false;
     netSag=0;
     if(catchhouse){
@@ -77,7 +88,7 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
         }
         if(n)tailMeanX/=n;
     }
-    dwell = (!tailings || tailInCatch<=tailLimit) && (catchhouse?netContact:breaks>0) && seated==found && slow && clear ? dwell+dt : 0;
+    dwell = receiverGate()==ReceiverGate::Dwell ? dwell+dt : 0;
     if (dwell >= requiredDwell) result=Result::Deposited;
     else if (elapsed >= deadline) result=Result::Expired;
 }

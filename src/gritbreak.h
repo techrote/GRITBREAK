@@ -21,12 +21,15 @@ inline constexpr uint32_t tailLimit=100;
 inline constexpr float liftSpeed=.44f, liftTravel=.34f;
 inline constexpr float deadline = 90, requiredDwell = .45f;
 enum class Result { Playing, Deposited, Lost, Expired };
+enum class ReceiverGate { OpenLip, SeatCargo, FabricContact, Contamination, Withdraw, Settle, Dwell };
 struct Driver {
     Vec3 position = start, velocity{};
     Vec3 cargo{};
     float elapsed = 0, dwell = 0;
     uint32_t cargoCount = 0, breaks = 0, seated = 0;
     bool catchhouse = false, netContact = false;
+    bool cargoSlow = false, ramClear = false;
+    ReceiverGate receiverGate() const;
     float netSag = 0;
     bool tailings=false;
     unsigned tailInCatch=0, tailInBed=0;
