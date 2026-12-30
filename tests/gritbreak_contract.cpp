@@ -63,6 +63,10 @@ int main() {
     require(exercise(settled,0)==Result::Playing,"unbroken partition must not score");
     require(exercise(settled,1,true)==Result::Playing,"ram must release cargo");
     require(exercise(fast,1)==Result::Playing,"fast cargo must not score");
+    auto nearRail=settled; nearRail.position.z=.29f;
+    require(exercise(nearRail,1)==Result::Deposited,"wider actual bay must admit cargo near rail");
+    auto straddling=settled; straddling.position.z=catchMax.z;
+    require(exercise(straddling,1)==Result::Playing,"cargo radius still has to fit inside receiver");
     require(exercise(rubble,1)==Result::Lost,"debris must never score");
     require(exercise(lost,1)==Result::Lost,"out-of-bounds cargo fails");
     Driver expired;

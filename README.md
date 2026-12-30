@@ -2,9 +2,11 @@
 
 **Roll a heavy magnetic demolition sphere into industrial vaults. Break the right supports, route the rubble, and bring the salvage home.**
 
-GRITBREAK is a Windows physics puzzle project built on [Granularity](https://github.com/msa206/Granularity). The Sluice Vault milestone adds an opt-in game mode to the source; native playability and packaging still need qualification. Existing downloads in the [Granularity guide](GRANULARITY.md) are for the simulator, not GRITBREAK.
+GRITBREAK is a Windows physics puzzle project built on [Granularity](https://github.com/msa206/Granularity). The Sluice Vault milestone includes a compact standalone native CUDA Windows game and an opt-in game mode in the original Vulkan viewer; hands-on qualification of both entry points remains open. Existing downloads in the [Granularity guide](GRANULARITY.md) are for the simulator, not GRITBREAK.
 
-Start a source-built viewer with `sand-sim.exe --gritbreak 1 --low-memory 1`. Use **WASD / arrows** to drive the ram, **Space** to brake, and **R** to retry. Fracture the vault partition, push the gold cargo into the teal receiver, then back off and let it settle. This first room uses shunting, not magnetic towing. Launch without `--gritbreak` for the unchanged editor entry point.
+For the standalone game, build and run `gritbreak-play.exe` (see [Build and validation](docs/GRITBREAK-BUILD.md)). Press **Enter** to start/pause; **WASD / arrows** steer at precision throttle, **Shift** enables full impact boost, **Space** brakes, **Tab** switches between oblique and overhead survey views, and **R** restores the paused authored vault. The window pauses when it loses focus. The game draws actual CUDA particle positions, not canned fracture effects.
+
+Alternatively, start the source-built original viewer with `sand-sim.exe --gritbreak 1 --low-memory 1`. Use **WASD / arrows** to drive the ram, **Space** to brake, and **R** to retry. Fracture the vault partition, push the gold cargo into the teal receiver, then back off and let it settle. This first room uses shunting, not magnetic towing. Launch without `--gritbreak` for the unchanged editor entry point.
 
 ## The game
 

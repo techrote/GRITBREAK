@@ -497,9 +497,9 @@ Scene gritbreak::sluiceVault() {
     const auto pin=[](int,int,int)->uint32_t { return kFlagPinned; };
     for (float z : {-.665f,.665f})
         b.solid({.08f,.09f,z},145,9,2,2,{},nullptr,pin);
-    for (float z : {-.288f,.288f})
+    for (float z : {-.36f,.36f})
         b.solid({1.285f,.075f,z},23,7,2,2,{},nullptr,pin);
-    b.solid({1.505f,.115f,0},2,11,29,2,{},nullptr,pin);
+    b.solid({1.505f,.115f,0},2,11,37,2,{},nullptr,pin);
     b.s.source.resize(b.s.pos.size(),3);
     // A shallow shoulder of loose stock leaves the centerline unobstructed.
     b.sand(300, {-.72f,0,-.60f},-.22f,-.32f);

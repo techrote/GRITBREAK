@@ -9,7 +9,7 @@ inline constexpr uint32_t cargoId = 2;
 inline constexpr float ballRadius = .155f;
 inline constexpr Vec3 start{-.92f, ballRadius, 0};
 inline constexpr Vec3 bayMin{-1.36f,0,-.68f}, bayMax{1.55f,1.10f,.68f};
-inline constexpr Vec3 catchMin{1.08f,0,-.26f}, catchMax{1.487f,.29f,.26f};
+inline constexpr Vec3 catchMin{1.08f,0,-.33f}, catchMax{1.487f,.29f,.33f};
 inline constexpr float deadline = 90, requiredDwell = .45f;
 enum class Result { Playing, Deposited, Lost, Expired };
 struct Driver {

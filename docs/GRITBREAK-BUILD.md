@@ -1,6 +1,20 @@
 # Build and verify GRITBREAK
 
-This repository retains the Granularity runtime and adds an opt-in GRITBREAK mode. No native GRITBREAK binary is attached to this milestone. Start from [the upstream source build guide](SOURCE.txt) and [Windows controls and memory profile](WINDOWS.txt). The upstream engine pin is cbdf62260417525539e553c23d2a40378c68aca9.
+This repository retains the Granularity runtime and adds an opt-in GRITBREAK mode. The optional standalone Windows target uses the native CUDA solver and a compact GDI front end; no Vulkan SDK or shader compiler is required for that target. No binary is committed. Start from [the upstream source build guide](SOURCE.txt) and [Windows controls and memory profile](WINDOWS.txt). The upstream engine pin is cbdf62260417525539e553c23d2a40378c68aca9.
+
+## Standalone Windows game (CUDA)
+
+Use the x64 Developer PowerShell, CUDA Toolkit (the DevRig build uses 12.8.93), CMake 3.29+ and Ninja. Set CUDA toolkit/bin and the compiler environment on PATH. A GTX 1650 Super targets SM75; choose the architecture appropriate for other GPUs. The standalone executable does not change the editor entry point.
+
+```powershell
+cmake -S tests/native -B build-grit-play -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=75 -DCUDAToolkit_ROOT=<local-toolkit>
+cmake --build build-grit-play --target gritbreak-play
+.\build-grit-play\gritbreak-play.exe
+```
+
+Enter starts or pauses, WASD or arrows drive, Shift temporarily increases throttle from 24% to full, Space brakes, Tab toggles survey camera, R restores the scene paused, Esc closes. Keep the ram at precision throttle when approaching the receiver. The HUD uses real tagged-particle containment, fracture count and dwell, with progress visible from the overhead camera. A successful deposit requires backing away after seating the entire cargo. The display follows the same authored, linked-particle scene as the Vulkan mode, not a separate scripted simulation. GDI draws all actual solver samples; no render-only or invented debris. The driven ball is still kinematic, not a rigid-body force integrator.
+
+The same executable supports a no-window `--witness` mode that builds real before/after scene frames from the native solver, attempts a controlled shunt, checks receiver and reset state and contrasts a full-throttle attempt, and writes `grit-start.bmp`, `grit-fracture.bmp`, `grit-result.bmp`, `grit-full-throttle.bmp`, and `grit-view-witness.txt` in its current directory. Use an isolated writable output directory. It is a scripted control witness, not a substitute for actual manual play. A nonzero exit means the expected successful deposit or reset was not observed. On Windows wait for the GUI-subsystem process to exit when invoking from a shell.
 
 ## Windows native baseline
 

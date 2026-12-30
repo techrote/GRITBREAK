@@ -1,0 +1,296 @@
+// GPL-3.0-only. Compact Windows game front end; Granularity CUDA remains the solver.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <limits>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include "gritbreak.h"
+
+namespace {
+using namespace gritbreak;
+constexpr float frameDt=1.f/60.f;
+struct Run {
+    Scene scene=sluiceVault();
+    Sim sim;
+    SimParams params;
+    Driver driver;
+    std::vector<ParticleSample> sample;
+    unsigned ticks=0, seated=0;
+    bool paused=true;
+    Run(){
+        sim.load(scene,true);
+        params.boxMin=scene.boxMin; params.boxMax=scene.boxMax;
+        std::copy(std::begin(scene.mat),std::end(scene.mat),std::begin(params.mat));
+        params.dt=frameDt/scene.substeps;
+        reset();
+    }
+    void read(float dt){
+        sim.snapshot(sample);
+        seated=0;
+        for(const auto& g:sample){
+            if(g.source!=cargoId)continue;
+            const auto [x,y,z]=g.position;
+            if(x-g.radius>=catchMin.x && x+g.radius<=catchMax.x &&
+                z-g.radius>=catchMin.z && z+g.radius<=catchMax.z &&
+                y+g.radius<=catchMax.y) ++seated;
+        }
+        if(driver.result==Result::Playing) driver.observe(sample,dt,sim.stats().brokenLinks);
+    }
+    void reset(){
+        sim.reset();
+        driver=Driver{};
+        driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
+        ticks=0; paused=true; read(0);
+    }
+    void advance(float x,float z,bool brake){
+        if(paused||driver.result!=Result::Playing)return;
+        driver.step(params,x,z,brake,frameDt,scene.substeps);
+        sim.step(params,scene.substeps);
+        ++ticks;
+        // Match the established witness's 10 Hz receiver observation. Render reads faster separately.
+        if(ticks%6==0) read(6*frameDt);
+        else if(ticks%2==0) sim.snapshot(sample);
+    }
+};
+struct Bitmap {
+    HDC dc=nullptr; HBITMAP bitmap=nullptr; HGDIOBJ previous=nullptr;
+    uint32_t* px=nullptr; int w=0,h=0;
+    Bitmap(int width,int height):w(width),h(height){
+        BITMAPINFO info{};
+        info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER); info.bmiHeader.biWidth=w;
+        info.bmiHeader.biHeight=-h; info.bmiHeader.biPlanes=1; info.bmiHeader.biBitCount=32;
+        info.bmiHeader.biCompression=BI_RGB;
+        dc=CreateCompatibleDC(nullptr);
+        bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,reinterpret_cast<void**>(&px),nullptr,0);
+        if(!dc||!bitmap||!px)throw std::runtime_error("Could not allocate scene image");
+        previous=SelectObject(dc,bitmap);
+    }
+    ~Bitmap(){if(dc&&previous)SelectObject(dc,previous); if(bitmap)DeleteObject(bitmap); if(dc)DeleteDC(dc);}
+    Bitmap(const Bitmap&)=delete;
+    void clear(COLORREF c){std::fill_n(px,size_t(w)*h,(uint32_t(GetRValue(c))<<16)|(uint32_t(GetGValue(c))<<8)|GetBValue(c));}
+    void fill(int x,int y,int width,int height,COLORREF c){
+        RECT r{x,y,x+width,y+height}; auto b=CreateSolidBrush(c); FillRect(dc,&r,b); DeleteObject(b);
+    }
+    void polygon(std::initializer_list<POINT> p,COLORREF c,COLORREF edge){
+        auto b=CreateSolidBrush(c); auto pen=CreatePen(PS_SOLID,1,edge);
+        auto oldb=SelectObject(dc,b),oldp=SelectObject(dc,pen);
+        Polygon(dc,p.begin(),int(p.size())); SelectObject(dc,oldp); SelectObject(dc,oldb);
+        DeleteObject(pen); DeleteObject(b);
+    }
+    void line(POINT a,POINT b,COLORREF c,int width=1){
+        auto pen=CreatePen(PS_SOLID,width,c); auto old=SelectObject(dc,pen);
+        MoveToEx(dc,a.x,a.y,nullptr); LineTo(dc,b.x,b.y); SelectObject(dc,old); DeleteObject(pen);
+    }
+    void text(int x,int y,const std::wstring& s,COLORREF c,int size=16,int weight=FW_NORMAL){
+        HFONT font=CreateFontW(-size,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        auto old=SelectObject(dc,font); SetBkMode(dc,TRANSPARENT); SetTextColor(dc,c);
+        TextOutW(dc,x,y,s.c_str(),int(s.size())); SelectObject(dc,old); DeleteObject(font);
+    }
+    void disk(int x,int y,int r,Vec3 color,bool shiny=false){
+        if(x+r<0||x-r>=w||y+r<0||y-r>=h)return;
+        const float inv=1.f/std::max(1,r);
+        for(int v=std::max(-r,-y);v<=std::min(r,h-1-y);++v){
+            for(int u=std::max(-r,-x);u<=std::min(r,w-1-x);++u){
+                float a=u*inv,b=v*inv,rr=a*a+b*b;if(rr>1)continue;
+                float nz=std::sqrt(std::max(0.f,1-rr));
+                float light=.47f+.53f*std::max(0.f,(-a-b)*.36f+nz*.86f);
+                float gloss=shiny? .43f*std::pow(std::max(0.f,(-a-b)*.38f+nz*.88f),14.f):0;
+                auto sat=[&](float f){return uint32_t(std::clamp((f*light+gloss)*255.f,0.f,255.f));};
+                px[size_t(y+v)*w+x+u]=(sat(color.x)<<16)|(sat(color.y)<<8)|sat(color.z);
+            }
+        }
+    }
+    bool save(const std::string& path){
+        GdiFlush();
+        BITMAPFILEHEADER file{}; BITMAPINFOHEADER info{};
+        info.biSize=sizeof(info);info.biWidth=w;info.biHeight=-h;info.biPlanes=1;info.biBitCount=32;info.biCompression=BI_RGB;
+        info.biSizeImage=DWORD(size_t(w)*h*4);
+        file.bfType=0x4d42;file.bfOffBits=sizeof(file)+sizeof(info);file.bfSize=file.bfOffBits+info.biSizeImage;
+        std::ofstream out(path,std::ios::binary);
+        out.write(reinterpret_cast<const char*>(&file),sizeof(file));
+        out.write(reinterpret_cast<const char*>(&info),sizeof(info));
+        out.write(reinterpret_cast<const char*>(px),info.biSizeImage);
+        return static_cast<bool>(out);
+    }
+};
+struct Projection {
+    int w,h; bool top;
+    float scale()const{
+        return std::max(1.f,std::min((w-38)/3.98f,(h-204)/(top?1.64f:1.81f)));
+    }
+    POINT point(Vec3 p)const{
+        const float s=scale();
+        return {LONG(w*.50f+s*(p.x-.095f+(top?0.f:.55f*p.z))),
+            LONG(h*(top?.52f:.58f)+s*(top?p.z:(.63f*p.z-p.y+.18f)))};
+    }
+    float depth(Vec3 p)const{return top?p.y:(p.z+.6f*p.y-.55f*p.x);}
+};
+std::wstring decimal(float f){
+    wchar_t buf[40]{}; swprintf_s(buf,L"%.1f",f); return buf;
+}
+void render(Bitmap& b,const Run& r,bool top,bool boost){
+    const int w=b.w,h=b.h;
+    b.clear(RGB(14,19,23));
+    Projection a{w,h,top};auto p=[&](float x,float y,float z){return a.point({x,y,z});};
+    auto quad=[&](float x0,float z0,float x1,float z1,COLORREF c,COLORREF ec){
+        b.polygon({p(x0,0,z0),p(x1,0,z0),p(x1,0,z1),p(x0,0,z1)},c,ec);
+    };
+    quad(bayMin.x,bayMin.z,bayMax.x,bayMax.z,RGB(41,46,46),RGB(94,105,105));
+    for(float x=-1.2f;x<1.55f;x+=.2f) b.line(p(x,0,bayMin.z),p(x,0,bayMax.z),RGB(53,59,59));
+    for(float z=-.6f;z<.67f;z+=.2f) b.line(p(bayMin.x,0,z),p(bayMax.x,0,z),RGB(53,59,59));
+    quad(catchMin.x,catchMin.z,catchMax.x,catchMax.z,RGB(25,79,70),RGB(72,182,152));
+    for(int i=0;i<6;++i){
+        float x=catchMin.x+(catchMax.x-catchMin.x)*i/6;
+        b.line(p(x,0,catchMin.z),p(catchMax.x,0,catchMin.z+.075f*(i+1)),RGB(44,108,93),2);
+    }
+    b.line(p(-1.24f,0,0),p(-.16f,0,0),RGB(120,133,136),2);
+    // Actual-particle depth ordering, includes the driven collider as one sprite.
+    struct Entry{float depth;const ParticleSample* grain;};
+    std::vector<Entry> draw;draw.reserve(r.sample.size()+1);
+    for(const auto& g:r.sample)draw.push_back({a.depth(g.position),&g});
+    draw.push_back({a.depth(r.driver.position),nullptr});
+    std::stable_sort(draw.begin(),draw.end(),[](auto x,auto y){return x.depth<y.depth;});
+    GdiFlush();
+    for(auto e:draw){
+        if(!e.grain){
+            auto q=a.point(r.driver.position);
+            int rad=std::max(3,int(a.scale()*ballRadius+.5f));
+            b.disk(q.x,q.y,rad+2,{.52f,.69f,.71f},true);
+            b.disk(q.x,q.y,rad,{.34f,.43f,.45f},true);
+            continue;
+        }
+        const auto& g=*e.grain;if(g.material>=unsigned(r.scene.matCount))continue;
+        auto q=a.point(g.position);
+        const auto& c=r.scene.mat[g.material].color;
+        const float varied=.87f+.18f*float((g.id*37)%59)/58.f;
+        b.disk(q.x,q.y,std::max(1,int(a.scale()*g.radius+.65f)),
+            {c[0]*varied,c[1]*varied,c[2]*varied},g.source==cargoId);
+    }
+    const auto ball=a.point(r.driver.position);
+    const auto cargo=a.point(r.driver.cargo);
+    // Guide lines identify the actual player and cargo without hiding the contact zone.
+    b.line({ball.x,ball.y-32},{ball.x,ball.y-52},RGB(141,218,224),2);
+    b.line({cargo.x,cargo.y-17},{cargo.x,cargo.y-35},RGB(243,187,71),2);
+    b.fill(0,0,w,103,RGB(20,27,32));b.line({0,102},{w,102},RGB(62,82,88));
+    b.text(20,12,L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
+    b.text(20,43,L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
+    b.text(20,64,L"Enter  Start / pause     R  Restore vault     Esc  Exit",RGB(154,183,185),15);
+    int y=h-100;
+    b.fill(0,y,w,100,RGB(20,27,32));b.line({0,y},{w,y},RGB(62,82,88));
+    auto state=r.driver.result;
+    std::wstring status=state==Result::Deposited?L"SALVAGE SECURED":state==Result::Lost?L"CARGO LOST":state==Result::Expired?L"VAULT TIMEOUT":
+        r.paused?L"READY / PAUSED":L"EXCAVATING";
+    COLORREF c=state==Result::Deposited?RGB(101,230,174):state==Result::Lost||state==Result::Expired?RGB(255,112,87):RGB(240,194,99);
+    b.text(20,y+10,status,c,20,FW_BOLD);
+    b.text(20,y+37,L"Cargo seated "+std::to_wstring(r.seated)+L" / "+std::to_wstring(r.driver.cargoCount)+
+        L"      Fractured bonds "+std::to_wstring(r.driver.breaks)+L"      Sim "+decimal(r.driver.elapsed)+L" s",RGB(205,221,221),16);
+    b.text(20,y+64,state!=Result::Playing?L"Press R to retry.":r.driver.breaks==0?L"Break the partition with a controlled shunt.":
+        r.seated<r.driver.cargoCount?L"Push the gold salvage into the teal receiver.":L"Back the ram away and let the cargo settle.",RGB(135,172,175),15);
+    int bx=std::max(w-230,20);
+    b.fill(bx,y+16,199,7,RGB(48,62,64));
+    b.fill(bx,y+16,int(199*std::min(1.f,r.driver.dwell/requiredDwell)),7,RGB(83,211,153));
+    const float speed=std::hypot(r.driver.velocity.x,r.driver.velocity.z);
+    b.text(bx,y+31,L"RAM "+decimal(speed)+L" m/s",RGB(156,218,221),14,FW_BOLD);
+    b.text(bx,y+51,boost?L"IMPACT BOOST":L"PRECISION DRIVE",boost?RGB(248,139,83):RGB(153,183,186),14);
+}
+struct Window {
+    Run run;
+    bool up=false,down=false,left=false,right=false,boost=false,brake=false,top=false;
+    double carry=0;
+    std::chrono::steady_clock::time_point last=std::chrono::steady_clock::now();
+    void release(){up=down=left=right=boost=brake=false;}
+    void key(WPARAM k,bool held){
+        switch(k){case 'W':case VK_UP:up=held;break;case 'S':case VK_DOWN:down=held;break;
+        case 'A':case VK_LEFT:left=held;break;case 'D':case VK_RIGHT:right=held;break;
+        case VK_SHIFT:boost=held;break;case VK_SPACE:brake=held;break;}
+    }
+    void update(){
+        auto now=std::chrono::steady_clock::now();const auto elapsed=std::chrono::duration<double>(now-last).count(); last=now;
+        if(run.paused||run.driver.result!=Result::Playing){carry=0;return;}
+        carry+=std::min(.07,elapsed);
+        for(int i=0;i<2&&carry>=frameDt;++i,carry-=frameDt){
+            const float gain=boost?1.f:.24f;
+            run.advance((float(right)-float(left))*gain,(float(down)-float(up))*gain,brake);
+        }
+        carry=std::min(carry,double(frameDt));
+    }
+};
+LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_NCCREATE)SetWindowLongPtrW(wnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+    auto* v=reinterpret_cast<Window*>(GetWindowLongPtrW(wnd,GWLP_USERDATA));
+    if(!v)return DefWindowProcW(wnd,msg,wp,lp);
+    try{
+        switch(msg){
+        case WM_ERASEBKGND:return 1;
+        case WM_PAINT:{
+            RECT rc{};GetClientRect(wnd,&rc);PAINTSTRUCT ps{};HDC target=BeginPaint(wnd,&ps);
+            if(rc.right>=540&&rc.bottom>=350){Bitmap b(rc.right,rc.bottom);render(b,v->run,v->top,v->boost);BitBlt(target,0,0,b.w,b.h,b.dc,0,0,SRCCOPY);}
+            EndPaint(wnd,&ps);return 0;}
+        case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={800,540};return 0;}
+        case WM_TIMER:v->update();InvalidateRect(wnd,nullptr,FALSE);return 0;
+        case WM_KEYDOWN:
+            v->key(wp,true);
+            if(!(lp&(1LL<<30))){
+                if(wp==VK_RETURN)v->run.paused=!v->run.paused;
+                if(wp==VK_TAB)v->top=!v->top;
+                if(wp=='R'){v->run.reset();v->release();}
+                if(wp==VK_ESCAPE)DestroyWindow(wnd);
+            }return 0;
+        case WM_KEYUP:v->key(wp,false);return 0;
+        case WM_KILLFOCUS:v->release();v->run.paused=true;return 0;
+        case WM_DESTROY:KillTimer(wnd,1);PostQuitMessage(0);return 0;
+        }
+    }catch(const std::exception& e){MessageBoxA(wnd,e.what(),"GRITBREAK error",MB_OK|MB_ICONERROR);DestroyWindow(wnd);return 0;}
+    return DefWindowProcW(wnd,msg,wp,lp);
+}
+int witness(){
+    Run r; Bitmap b(1120,760);
+    render(b,r,false,false);
+    if(!b.save("grit-start.bmp"))return 10;
+    r.paused=false;
+    unsigned midBreaks=0;
+    for(int t=0;t<750&&r.driver.result==Result::Playing;++t){
+        const float target=.90f;
+        float x=t<60?0:t<350?std::clamp((target-r.driver.position.x)*3.f,-.24f,.24f):t<410?-.5f:0;
+        bool brake=t<60||t>=410||(t<350&&t>=60&&std::abs(target-r.driver.position.x)<.018f);
+        r.advance(x,0,brake);
+        if(t==240){render(b,r,false,false); if(!b.save("grit-fracture.bmp"))return 11; midBreaks=r.driver.breaks;}
+    }
+    render(b,r,true,false);
+    if(!b.save("grit-result.bmp"))return 12;
+    const bool won=r.driver.result==Result::Deposited;
+    const bool valid=won&&midBreaks>0&&r.seated==r.driver.cargoCount&&r.sim.stats().badParticles==0;
+    std::ofstream report("grit-view-witness.txt");
+    report<<"result="<<int(r.driver.result)<<" ticks="<<r.ticks<<" grains="<<r.sample.size()<<" broken="<<r.driver.breaks
+        <<" seated="<<r.seated<<"/"<<r.driver.cargoCount<<" bad="<<r.sim.stats().badParticles<<" mid_breaks="<<midBreaks<<"\n";
+    r.reset();
+    const bool reset=r.paused&&r.ticks==0&&r.driver.breaks==0&&r.seated==0&&std::abs(r.driver.cargo.x-.55f)<.001f;
+    report<<"reset="<<reset<<" cargo="<<r.driver.cargo.x<<"\n";
+    r.paused=false;
+    for(int t=0;t<240&&r.driver.result==Result::Playing;++t)r.advance(t<60?0.f:1.f,0,t<60);
+    const bool fastNotDeposited=r.driver.result!=Result::Deposited;
+    report<<"full_throttle_result="<<int(r.driver.result)<<" ticks="<<r.ticks<<" broken="<<r.driver.breaks<<" seated="<<r.seated<<"/"<<r.driver.cargoCount<<" bad="<<r.sim.stats().badParticles<<"\n";
+    render(b,r,false,true);
+    if(!b.save("grit-full-throttle.bmp"))return 14;
+    return valid&&reset&&fastNotDeposited?0:13;
+}
+}
+int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
+    if(std::wstring(args)==L"--witness")return witness();
+    Window v;
+    WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));cls.lpszClassName=L"GritbreakVault";
+    if(!RegisterClassW(&cls))return 1;
+    HWND wnd=CreateWindowExW(0,cls.lpszClassName,L"GRITBREAK - Sluice Vault",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1120,760,nullptr,nullptr,inst,&v);
+    if(!wnd)return 2;ShowWindow(wnd,show);SetTimer(wnd,1,16,nullptr);
+    MSG m{};while(GetMessageW(&m,nullptr,0,0)>0){TranslateMessage(&m);DispatchMessageW(&m);}return int(m.wParam);
+}catch(const std::exception& e){MessageBoxA(nullptr,e.what(),"GRITBREAK startup error",MB_OK|MB_ICONERROR);return 3;}
