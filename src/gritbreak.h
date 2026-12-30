@@ -72,4 +72,5 @@ struct ArcadeScore {
 };
 Scene arcadeYard();
 Scene transferWorks(bool downstream=false,bool heldCarrier=false);
+Scene twinBins(bool heldSecond=false);
 }

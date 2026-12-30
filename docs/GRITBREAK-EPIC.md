@@ -58,6 +58,8 @@ Build concrete, differently useful machines gradually, preserving the functionin
 - **Stage C acceptance:** show before, first event, second real event and changed aftermath; matched untouched or alternate strike keeps relevant support or follows a different physical path. Preserve identities/material accounting within intended native semantics; meaningful worst interaction remains playable under measured budget.
 
 ### D. Larger, distinct authored arenas
+
+**23:08 checkpoint:** Twin Bins (0) adds two independent elevated carriers and 13,000 finite loose grains on one 51,906-grain start. Actual matched stop/continue inputs separate first-only and dual carrier release; the second-carrier-held comparison retains its load. Lower tiles suffer additional native fractures, but a separate second-load-to-tile impulse is not established. Begin distinct Silo Spill / Tower Trip geometry next rather than repeating transfer layouts.
 Design stand-alone scenes using reusable descriptors and real contact, not duplicate giant piles. Candidate sequence:
 1. **Three-Stack Transfer** — linked elevated platforms above deep stock, alternating break strengths; choose between first beam knockdown and a stock-driven cascade.
 2. **Silo Spill** — huge loose stock behind breakable retaining wall; actual release inundates a lower hall and displaces/blocks a secondary target; crawler opens a path or handler redirects a load.

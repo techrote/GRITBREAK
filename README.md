@@ -36,3 +36,8 @@ New separately selectable industrial bay starts in free-smash. A real supported 
 ## Tripworks (key 9)
 
 A second, independently resettable transfer experiment leaves the original 8 untouched. It places three actual supported, shouldered brittle tiles in the sampled falling-fragment footprint. Select 7 (High Striker), begin play, use E to lift approximately 53 cm (the height HUD reads actual lift), release E and boost through the carrier rather than the loose stock. Watch the separate carrier, tray and trip-tile bond counts. Native proof observed the carrier fracture first, descending original carrier fragments at the distal receiver, then 338 distal tile bond fractures. Idle, direct low strike and held-carrier high strike showed no distal fracture. This is an offscreen physical comparison, not a guaranteed human-play route or completed timed contract; see the journal for rejected variants and nondeterminism.
+
+
+## Twin Bins (key 0)
+
+A larger dual-load arena: two independently supported elevated bins with 6,500 finite loose grains each, and six lower brittle tiles. Choose 7, lift about 53 cm in place, and boost across the first carrier. Brake early for a selective first release, or continue through the second bin. The separate A/B fracture tallies report actual native bonds. In the matched DevRig witness the early-stop input fractured only Bin A; full travel fractured A and B, and original stock from B fell into the lower hall. An identical full-travel control with Bin B physically pinned retained that load. The arena defaults to free-smash, not a qualified timed contract or human-play route; see the journal.

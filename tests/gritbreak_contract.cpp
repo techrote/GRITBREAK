@@ -162,6 +162,17 @@ int main() {
     }
     ArcadeScore tripScore;tripScore.reset(trip,true);
     require(tripScore.totalBonds[2]>1000&&tripScore.targetGrains[2]>500&&tripScore.totalBonds[0]==transferScore.totalBonds[0],"tripworks separate supported tile target and retained carrier");
+    const auto bins=twinBins(), binsHeld=twinBins(true);
+    require(bins.pos.size()>50000&&bins.pos.size()==binsHeld.pos.size()&&bins.links.size()==binsHeld.links.size()&&bins.source==binsHeld.source,"twin bins matched 50k+ native seed");
+    require(std::count(bins.source.begin(),bins.source.end(),arcadeStockId)==13000,"twin bins finite dual loads");
+    for(size_t i=0;i<bins.pos.size();++i){
+        const auto& a=bins.pos[i];const auto& b=binsHeld.pos[i];
+        require(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w,"held bin preserves authored positions");
+        require(binsHeld.phase[i]==(bins.source[i]==arcadeTargetFirst+1?(bins.phase[i]|kFlagPinned):bins.phase[i]),"held control changes only second carrier pins");
+        require(a.x-a.w>=bayMin.x-.002f&&a.x+a.w<=bayMax.x+.002f&&a.y-a.w>=-.002f&&a.y+a.w<=bayMax.y+.002f&&a.z-a.w>=bayMin.z-.002f&&a.z+a.w<=bayMax.z+.002f,"twin bins within authored arena");
+    }
+    ArcadeScore binsScore;binsScore.reset(bins,true);
+    require(binsScore.totalBonds[0]>50000&&binsScore.totalBonds[1]>50000&&binsScore.totalBonds[2]>1000,"twin bins independent target groups");
     const auto yard=arcadeYard(), yardRepeat=arcadeYard();
     require(yard.pos.size()>30000 && yard.pos.size()<50000 &&
             yard.pos.size()==yard.source.size() && yard.pos.size()==yard.phase.size() &&

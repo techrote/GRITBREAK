@@ -688,3 +688,37 @@ Scene gritbreak::transferWorks(bool downstream,bool heldCarrier){
     b.s.source.resize(b.s.pos.size(),arcadeStockId);
     b.finishLinks();return std::move(b.s);
 }
+Scene gritbreak::twinBins(bool heldSecond){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Bulk shot";
+    b.s.mat[0].color[0]=.61f;b.s.mat[0].color[1]=.42f;b.s.mat[0].color[2]=.21f;
+    b.s.mat[1]=presetByKey(5)->value();b.s.matName[1]="Carrier steel";b.s.mat[1].linkBreak=.12f;
+    b.s.mat[2]=presetByKey(4)->value();b.s.matName[2]="Brittle receiver";
+    b.s.mat[2].linkBreak=.023f;b.s.mat[2].color[0]=.48f;b.s.mat[2].color[1]=.59f;b.s.mat[2].color[2]=.55f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Fixed gantry";
+    b.s.mat[3].color[0]=.20f;b.s.mat[3].color[1]=.33f;b.s.mat[3].color[2]=.40f;
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Separate elevated steel bins with identical geometry and two finite loose loads.
+    // A central gap allows a controlled second charge, rather than an event trigger.
+    for(int i=0;i<2;++i){
+        const float cx=i?.82f:-.43f;
+        b.solid({cx,.70f,0},57,7,43,1,{},nullptr,
+            [i,heldSecond](int x,int,int z)->uint32_t{return (heldSecond&&i==1)||x<8||x>49||z<5||z>37?kFlagPinned:0;},
+            [](int x,int,int,int X,int,int)->Builder::Bond{return {1,(x<11)!=(X<11)?.75f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+i);
+    }
+    // Actual separate lower contact tiles, with opposed shoulders and weak centre seam.
+    for(float cx:{.31f,1.34f})for(float z:{-.24f,0.f,.24f})
+        b.solid({cx,.30f,z},13,3,12,2,{} ,
+            [](float x,float y,float)->bool{return std::abs(x)>.51f||y<.5f;},
+            [](int x,int,int)->uint32_t{return x<2||x>10?kFlagPinned:0;},
+            [](int x,int,int,int X,int,int)->Builder::Bond{return {2,(x<6)!=(X<6)?.60f:1.f};});
+    b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+2);
+    b.wholeLayers=false;
+    b.sand(6500,{-.89f,.785f,-.35f},.08f,.35f);
+    b.sand(6500,{.36f,.785f,-.35f},1.33f,.35f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}

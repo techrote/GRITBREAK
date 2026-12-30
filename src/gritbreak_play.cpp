@@ -32,14 +32,14 @@ struct Run {
     Rig rig=Rig::HeavyRam;
     Run(){select(false);}
     void select(bool catchhouse,bool withNet=true){selectLevel(catchhouse?2:1,withNet);}
-    bool arcadeMode() const{return level==4||level==8||level==9;}
+    bool arcadeMode() const{return level==4||level==8||level==9||level==10;}
     bool playing() const{return arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
     float driveGain(bool boost) const{return boost?1.f:(level==2?.15f:level==3?.19f:arcadeMode()?profile(rig).precision:.24f);}
     void selectLevel(int which,bool modifier=true){
         level=which;
         rig=Rig::HeavyRam;
-        scene=level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
-        arcade.freeSmash=level==8||level==9;
+        scene=level==10?twinBins(!modifier):level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
+        arcade.freeSmash=level==8||level==9||level==10;
         driver.catchhouse=level==2;
         driver.tailings=level==3;
         sim.load(scene,true);
@@ -70,6 +70,7 @@ struct Run {
         const bool net=driver.catchhouse;
         driver=Driver{}; driver.catchhouse=net;driver.tailings=level==3;
         if(arcadeMode())driver.chooseRig(rig);
+        if(level==10)driver.position.x=bayMin.x+profile(rig).radius+.015f;
         if(net)driver.position=catchStart;
         if(level==3)driver.position=tailStart;
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
@@ -245,12 +246,13 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         b.fill(x,12,74,22,i==r.level?RGB(42,95,91):RGB(35,49,53));
         b.text(x+8,14,i==1?L"1 SLUICE":i==2?L"2 NET":i==3?L"3 MUD":L"4 SMASH",RGB(185,219,215),12,FW_BOLD);
     }
-    b.text(20,12,r.arcadeMode()?(r.level==9?L"GRITBREAK  /  TRIPWORKS":r.level==8?L"GRITBREAK  /  TRANSFER WORKS":L"GRITBREAK  /  ARCADE YARD"):r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
+    b.text(20,12,r.arcadeMode()?(r.level==10?L"GRITBREAK  /  TWIN BINS":r.level==9?L"GRITBREAK  /  TRIPWORKS":r.level==8?L"GRITBREAK  /  TRANSFER WORKS":L"GRITBREAK  /  ARCADE YARD"):r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
     b.text(20,43,L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
     b.text(20,64,r.arcadeMode()?L"Q / E  Lift   Enter  Pause   R  Reset   F  Free / contract   1-3 Legacy   4 Arcade":
         L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1-3 Legacy     4 Arcade     Esc  Exit",RGB(154,183,185),15);
-    if(r.arcadeMode())b.text(20,84,L"5 Ram  /  6 Roller  /  7 Striker  /  8 Transfer / 9 Tripworks",RGB(185,219,215),14);
-    if(r.level==9&&w>=990)b.text(w-515,84,L"Tripworks: raise Striker to ~53 cm, then strike carrier",RGB(185,219,215),13);
+    if(r.arcadeMode())b.text(20,84,L"5 Ram  /  6 Roller  /  7 Striker  /  8 Transfer / 9 Tripworks / 0 Twin Bins",RGB(185,219,215),14);
+    if(r.level==9&&w>=990)b.text(w-515,84,L"Tripworks: lift Striker 53 cm",RGB(185,219,215),13);
+    if(r.level==10&&w>=990)b.text(w-360,84,L"Twin Bins: lift Striker 53 cm; brake between bins",RGB(185,219,215),13);
     int y=h-100;
     b.fill(0,y,w,100,RGB(20,27,32));b.line({0,y},{w,y},RGB(62,82,88));
     if(r.arcadeMode()){
@@ -259,18 +261,18 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         const bool met=state==ArcadeResult::Cleared, failed=state==ArcadeResult::Expired||state==ArcadeResult::Invalid;
         std::wstring status=met?L"DESTRUCTION CONTRACT CLEARED":state==ArcadeResult::Expired?L"TIME UP / PARTIAL SCORE":
             state==ArcadeResult::Invalid?L"INVALID SIMULATION / RESET":r.paused?L"ARCADE READY / PAUSED":
-            ar.freeSmash?L"FREE SMASH / UNRANKED":(r.level==8||r.level==9)?L"DEMOLISH CARRIER AND RECEIVERS":L"DEMOLISH THREE WALLS";
+            ar.freeSmash?L"FREE SMASH / UNRANKED":(r.level==8||r.level==9||r.level==10)?L"DEMOLISH CARRIER AND RECEIVERS":L"DEMOLISH THREE WALLS";
         b.text(20,y+8,status,met?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
         const int bx=std::max(w-300,20);
         b.fill(20,y+39,bx-38,7,RGB(48,62,64));
         b.fill(20,y+39,int((bx-38)*std::clamp(float(ar.broken)/std::max(1u,ar.total),0.f,1.f)),7,RGB(224,174,65));
         b.text(20,y+50,L"Target bonds "+std::to_wstring(ar.broken)+L" / "+std::to_wstring(ar.total)+
             (ar.freeSmash?L"":L"  Goal "+std::to_wstring(ar.required))+L"   "+decimal(r.driver.elapsed)+L" s",RGB(205,221,221),15);
-        b.text(20,y+73,std::wstring(r.level==9?L"Carrier ":L"Wall 1 ")+std::to_wstring(ar.brokenBonds[0])+
-            (r.level==9?L"  /  Tray ":L"  /  2 ")+std::to_wstring(ar.brokenBonds[1])+
-            (r.level==9?L"  /  Trip tiles ":L"  /  3 ")+std::to_wstring(ar.brokenBonds[2])+L"     "+(ar.freeSmash?L"Explore":L"Hit 2+ targets; move 100 grains"),RGB(135,172,175),14);
+        b.text(20,y+73,std::wstring(r.level==10?L"Bin A ":r.level==9?L"Carrier ":L"Wall 1 ")+std::to_wstring(ar.brokenBonds[0])+
+            (r.level==10?L"  /  Bin B ":r.level==9?L"  /  Tray ":L"  /  2 ")+std::to_wstring(ar.brokenBonds[1])+
+            (r.level==10?L"  /  Tiles ":r.level==9?L"  /  Trip tiles ":L"  /  3 ")+std::to_wstring(ar.brokenBonds[2])+L"     "+(ar.freeSmash?L"Explore":L"Hit 2+ targets; move 100 grains"),RGB(135,172,175),14);
         b.text(bx,y+12,std::wstring(r.rig==Rig::BroadRoller?L"BROAD ROLLER  ":r.rig==Rig::HighStriker?L"HIGH STRIKER  ":L"HEAVY RAM  ")+decimal(std::hypot(r.driver.velocity.x,r.driver.velocity.z))+L" m/s",RGB(156,218,221),14,FW_BOLD);
-        b.text(bx,y+36,(r.level==9?L"LIFT "+decimal((r.driver.position.y-profile(r.rig).radius)*100)+L"cm  /  MOVING ":L"MOVING >0.15 m/s   ")+std::to_wstring(ar.moving),RGB(205,221,221),14);
+        b.text(bx,y+36,((r.level==9||r.level==10)?L"LIFT "+decimal((r.driver.position.y-profile(r.rig).radius)*100)+L"cm  /  MOVING ":L"MOVING >0.15 m/s   ")+std::to_wstring(ar.moving),RGB(205,221,221),14);
         b.text(bx,y+58,L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
         b.text(bx,y+78,L"NATIVE GRAINS   "+std::to_wstring(r.sample.size()),RGB(135,172,175),12);
         return;
@@ -337,7 +339,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp==VK_RETURN)v->run.paused=!v->run.paused;
                 if(wp==VK_TAB)v->top=!v->top;
                 if(wp=='R'){v->run.reset();v->release();}
-                if(wp=='1'||wp=='2'||wp=='3'||wp=='4'||wp=='8'||wp=='9'){v->run.selectLevel(int(wp-'0'));v->release();v->top=false;}
+                if(wp=='1'||wp=='2'||wp=='3'||wp=='4'||wp=='8'||wp=='9'||wp=='0'){v->run.selectLevel(wp=='0'?10:int(wp-'0'));v->release();v->top=false;}
                 if(wp>='5'&&wp<='7'&&v->run.arcadeMode()){v->run.selectRig(static_cast<Rig>(wp-'5'));v->release();}
                 if(wp=='F'&&v->run.arcadeMode()){v->run.arcade.freeSmash=!v->run.arcade.freeSmash;v->run.reset();v->release();}
                 if(wp==VK_ESCAPE)DestroyWindow(wnd);
@@ -500,6 +502,40 @@ int transferWitness(bool downstream=false){
     }
     out<<"first_release_qualified "<<ok<<" secondary_fracture_qualified "<<secondaryQualified<<std::endl;return ok&&(!downstream||secondaryQualified)?0:26;
 }
+
+int twinWitness(){
+    Run r;Bitmap b(1120,760);std::ofstream out("twinbins-witness.txt");if(!out)return 20;
+    bool ok=true;
+    std::array<unsigned,4> first{},second{},loA{},loB{},peak{},receiver{};
+    for(unsigned arm=0;arm<4;++arm){
+        r.selectLevel(10,arm!=3);r.selectRig(Rig::HighStriker);r.reset();r.paused=false;
+        auto begin=std::chrono::steady_clock::now();
+        for(unsigned t=0;t<360&&r.playing();++t){
+            // Same height below initial stock. Idle then two possible charge windows.
+            const bool hit=t>=90&&t<(arm==0?90u:arm==1?125u:270u);
+            // Held-second comparison must use the same high-input line as full release.
+            r.advance(hit?1.f:0.f,0,!hit,t<38?1.f:0.f);
+            if(r.ticks%6)continue;
+            if(!first[arm]&&r.arcade.brokenBonds[0]>100)first[arm]=r.ticks;
+            if(!second[arm]&&r.arcade.brokenBonds[1]>100)second[arm]=r.ticks;
+            peak[arm]=std::max(peak[arm],r.arcade.moving);
+            unsigned a=0,c=0;
+            for(const auto& g:r.sample)if(g.source==arcadeStockId&&g.position.y<.48f){
+                if(r.scene.pos[g.id-1].x<.20f)++a;else ++c;
+            }
+            loA[arm]=std::max(loA[arm],a);loB[arm]=std::max(loB[arm],c);
+        }
+        receiver[arm]=r.arcade.brokenBonds[2];
+        auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+        out<<"arm "<<arm<<" grains "<<r.sample.size()<<" bonds "<<r.arcade.total<<" broken "<<r.arcade.brokenBonds[0]<<","<<r.arcade.brokenBonds[1]<<","<<receiver[arm]<<" first "<<first[arm]<<","<<second[arm]<<" falling "<<loA[arm]<<","<<loB[arm]<<" peak "<<peak[arm]<<" bad "<<r.sim.stats().badParticles<<" stock "<<r.arcade.stock<<" wall-ms/tick "<<elapsed/r.ticks<<std::endl;
+        ok &= r.arcade.stock==13000&&r.sim.stats().badParticles==0&&r.playing();
+        render(b,r,false,false);ok &= b.save("twinbins-arm"+std::to_string(arm)+".bmp");
+        r.reset();ok &= r.paused&&r.ticks==0&&r.arcade.broken==0;
+    }
+    ok &= first[0]==0&&second[0]==0&&receiver[0]==0&&first[1]>0&&second[1]==0&&first[2]>0&&second[2]>first[2]&&first[3]>0&&second[3]==0&&loB[2]>50&&loB[2]>loB[3]*5&&loB[2]>loB[1]*5;
+    out<<"valid "<<ok<<std::endl;return ok?0:26;
+}
+
 int catchSettleDiagnostic(){
     Run r; r.select(true); r.paused=false;
     std::ofstream out("catch-settle.csv");
@@ -711,6 +747,7 @@ int witness(){
 }
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
+    if(std::wstring(args)==L"--twinbins-witness")return twinWitness();
     if(std::wstring(args)==L"--transfer-witness")return transferWitness();
     if(std::wstring(args)==L"--tripworks-witness")return transferWitness(true);
     if(std::wstring(args)==L"--roster-witness")return rosterWitness();
