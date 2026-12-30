@@ -134,6 +134,15 @@ int main() {
         "clean cargo eligible, actual receiver contamination prevents deposit");
     // Arcade uses the same native links and identity-stable snapshots as the game,
     // with a separate scoring contract. Synthetic samples are host-only evidence.
+    for(auto rig:{Rig::HeavyRam,Rig::BroadRoller,Rig::HighStriker}){
+        Driver d;d.chooseRig(rig);SimParams p{};const auto cfg=profile(rig);
+        require(std::abs(d.position.y-cfg.radius)<.00001f,"rig spawn matches actual contact radius");
+        for(int t=0;t<180;++t)d.step(p,1,0,false,1.f/60,24,1.f);
+        require(p.ball&&p.ballRadius==cfg.radius&&d.velocity.x<=cfg.speed+.001f,
+            "actual swept contact and speed limit use profile");
+        require(std::abs(d.position.y-cfg.radius-cfg.liftReach)<.0001f,"rig lift envelope");
+        require(d.position.x<=bayMax.x-cfg.radius+.0001f,"rig respects native bound");
+    }
     const auto yard=arcadeYard(), yardRepeat=arcadeYard();
     require(yard.pos.size()>30000 && yard.pos.size()<50000 &&
             yard.pos.size()==yard.source.size() && yard.pos.size()==yard.phase.size() &&

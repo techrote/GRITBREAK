@@ -5,26 +5,27 @@
 
 namespace gritbreak {
 void Driver::step(SimParams& p, float x, float z, bool brake, float dt, int substeps, float lift) {
+    const auto cfg=profile(rig);
     const Vec3 from = position;
     if (result == Result::Playing) {
         const float n = std::max(1.f, std::hypot(x,z));
-        const float limit = std::min(2.6f, speedLimit(substeps,.01f)*.5f);
-        const float drag = std::exp(-(brake?15.f:(x||z?.8f:1.2f))*dt);
-        velocity.x = velocity.x*drag + (brake?0:x/n)*5.1f*dt;
-        velocity.z = velocity.z*drag + (brake?0:z/n)*5.1f*dt;
+        const float limit = std::min(cfg.speed, speedLimit(substeps,.01f)*.5f);
+        const float drag = std::exp(-(brake?cfg.brakeDrag:(x||z?.8f:1.2f))*dt);
+        velocity.x = velocity.x*drag + (brake?0:x/n)*cfg.acceleration*dt;
+        velocity.z = velocity.z*drag + (brake?0:z/n)*cfg.acceleration*dt;
         const float s = std::max(1.f,std::hypot(velocity.x,velocity.z)/limit);
         velocity.x /= s; velocity.z /= s;
         const float nx = position.x + velocity.x*dt, nz = position.z + velocity.z*dt;
-        position.x = std::clamp(nx,bayMin.x+ballRadius,bayMax.x-ballRadius);
-        position.z = std::clamp(nz,bayMin.z+ballRadius,bayMax.z-ballRadius);
+        position.x = std::clamp(nx,bayMin.x+cfg.radius,bayMax.x-cfg.radius);
+        position.z = std::clamp(nz,bayMin.z+cfg.radius,bayMax.z-cfg.radius);
         if (nx!=position.x) velocity.x=0;
         if (nz!=position.z) velocity.z=0;
-        const float restHeight=catchhouse?catchStart.y:ballRadius;
-        position.y=std::clamp(position.y+std::clamp(lift,-1.f,1.f)*liftSpeed*dt,restHeight,restHeight+liftTravel);
+        const float restHeight=catchhouse?catchStart.y:cfg.radius;
+        position.y=std::clamp(position.y+std::clamp(lift,-1.f,1.f)*cfg.liftRate*dt,restHeight,restHeight+cfg.liftReach);
         elapsed += dt;
     }
     p.ball = true;
-    p.ballRadius = ballRadius;
+    p.ballRadius = cfg.radius;
     p.ballFrom = from; p.ballTo = position;
 }
 

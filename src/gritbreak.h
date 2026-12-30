@@ -23,7 +23,18 @@ inline constexpr float liftSpeed=.44f, liftTravel=.34f;
 inline constexpr float deadline = 90, requiredDwell = .45f;
 enum class Result { Playing, Deposited, Lost, Expired };
 enum class ReceiverGate { OpenLip, SeatCargo, FabricContact, Contamination, Withdraw, Settle, Dwell };
+enum class Rig { HeavyRam, BroadRoller, HighStriker };
+struct RigProfile { float radius, acceleration, speed, brakeDrag, liftRate, liftReach, precision; };
+inline constexpr RigProfile profile(Rig r){
+    return r==Rig::BroadRoller?RigProfile{.255f,3.1f,1.35f,18.f,.28f,.12f,.65f}:
+           r==Rig::HighStriker?RigProfile{.105f,6.4f,2.1f,12.f,.84f,.72f,.38f}:
+           RigProfile{ballRadius,5.1f,2.6f,15.f,liftSpeed,liftTravel,.32f};
+}
 struct Driver {
+    Rig rig=Rig::HeavyRam;
+    void chooseRig(Rig type){
+        rig=type;position=start;position.y=profile(type).radius;velocity={};
+    }
     Vec3 position = start, velocity{};
     Vec3 cargo{};
     float elapsed = 0, dwell = 0;

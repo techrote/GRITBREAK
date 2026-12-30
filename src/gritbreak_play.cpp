@@ -29,13 +29,15 @@ struct Run {
     unsigned ticks=0, seated=0;
     bool paused=true;
     int level=1;
+    Rig rig=Rig::HeavyRam;
     Run(){select(false);}
     void select(bool catchhouse,bool withNet=true){selectLevel(catchhouse?2:1,withNet);}
     bool arcadeMode() const{return level==4;}
     bool playing() const{return arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
-    float driveGain(bool boost) const{return boost?1.f:(level==2?.15f:level==3?.19f:arcadeMode()?.32f:.24f);}
+    float driveGain(bool boost) const{return boost?1.f:(level==2?.15f:level==3?.19f:arcadeMode()?profile(rig).precision:.24f);}
     void selectLevel(int which,bool modifier=true){
         level=which;
+        rig=Rig::HeavyRam;
         scene=arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
         arcade.freeSmash=false;
         driver.catchhouse=level==2;
@@ -52,6 +54,7 @@ struct Run {
         params.airDrag=level==2?.7f:level==3?.45f:0.f;
         reset();
     }
+    void selectRig(Rig wanted){if(arcadeMode()&&rig!=wanted){rig=wanted;reset();}}
     void read(float dt){
         // stageBroken precedes the synchronous snapshot on the same stream,
         // so the bits and positions belong to the same completed solver step.
@@ -66,6 +69,7 @@ struct Run {
         sim.reset();
         const bool net=driver.catchhouse;
         driver=Driver{}; driver.catchhouse=net;driver.tailings=level==3;
+        if(arcadeMode())driver.chooseRig(rig);
         if(net)driver.position=catchStart;
         if(level==3)driver.position=tailStart;
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
@@ -217,9 +221,9 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     for(auto e:draw){
         if(!e.grain){
             auto q=a.point(r.driver.position);
-            int rad=std::max(3,int(a.scale()*ballRadius+.5f));
+            int rad=std::max(3,int(a.scale()*profile(r.driver.rig).radius+.5f));
             b.disk(q.x,q.y,rad+2,{.52f,.69f,.71f},true);
-            b.disk(q.x,q.y,rad,{.34f,.43f,.45f},true);
+            b.disk(q.x,q.y,rad,r.driver.rig==Rig::BroadRoller?Vec3{.54f,.39f,.19f}:r.driver.rig==Rig::HighStriker?Vec3{.26f,.55f,.62f}:Vec3{.34f,.43f,.45f},true);
             continue;
         }
         const auto& g=*e.grain;if(g.material>=unsigned(r.scene.matCount))continue;
@@ -245,6 +249,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.text(20,43,L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
     b.text(20,64,r.arcadeMode()?L"Q / E  Lift   Enter  Pause   R  Reset   F  Free / contract   1-3 Legacy   4 Arcade":
         L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1-3 Legacy     4 Arcade     Esc  Exit",RGB(154,183,185),15);
+    if(r.arcadeMode())b.text(20,84,L"5 Heavy ram  /  6 Broad roller  /  7 High striker   (new paused run)",RGB(185,219,215),14);
     int y=h-100;
     b.fill(0,y,w,100,RGB(20,27,32));b.line({0,y},{w,y},RGB(62,82,88));
     if(r.arcadeMode()){
@@ -262,7 +267,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
             (ar.freeSmash?L"":L"  Goal "+std::to_wstring(ar.required))+L"   "+decimal(r.driver.elapsed)+L" s",RGB(205,221,221),15);
         b.text(20,y+73,L"Wall 1 "+std::to_wstring(ar.brokenBonds[0])+L"  /  2 "+std::to_wstring(ar.brokenBonds[1])+
             L"  /  3 "+std::to_wstring(ar.brokenBonds[2])+L"     "+(ar.freeSmash?L"Explore":L"Hit 2+ walls; move 100 grains"),RGB(135,172,175),14);
-        b.text(bx,y+12,L"HEAVY RAM  "+decimal(std::hypot(r.driver.velocity.x,r.driver.velocity.z))+L" m/s",RGB(156,218,221),14,FW_BOLD);
+        b.text(bx,y+12,std::wstring(r.rig==Rig::BroadRoller?L"BROAD ROLLER  ":r.rig==Rig::HighStriker?L"HIGH STRIKER  ":L"HEAVY RAM  ")+decimal(std::hypot(r.driver.velocity.x,r.driver.velocity.z))+L" m/s",RGB(156,218,221),14,FW_BOLD);
         b.text(bx,y+36,L"MOVING >0.15 m/s   "+std::to_wstring(ar.moving),RGB(205,221,221),14);
         b.text(bx,y+58,L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
         b.text(bx,y+78,L"NATIVE GRAINS   "+std::to_wstring(r.sample.size()),RGB(135,172,175),12);
@@ -331,6 +336,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp==VK_TAB)v->top=!v->top;
                 if(wp=='R'){v->run.reset();v->release();}
                 if(wp=='1'||wp=='2'||wp=='3'||wp=='4'){v->run.selectLevel(int(wp-'0'));v->release();v->top=false;}
+                if(wp>='5'&&wp<='7'&&v->run.arcadeMode()){v->run.selectRig(static_cast<Rig>(wp-'5'));v->release();}
                 if(wp=='F'&&v->run.arcadeMode()){v->run.arcade.freeSmash=!v->run.arcade.freeSmash;v->run.reset();v->release();}
                 if(wp==VK_ESCAPE)DestroyWindow(wnd);
             }return 0;
@@ -395,6 +401,42 @@ int arcadeWitness(){
     r.selectLevel(4);ok &= r.paused&&r.ticks==0&&!r.arcade.freeSmash&&r.arcade.broken==0;
     out<<"qualified "<<ok<<std::endl;
     return ok?0:24;
+}
+int rosterWitness(){
+    Run r;Bitmap b(1120,760);std::ofstream out("roster-witness.txt");if(!out)return 20;
+    struct Result{unsigned broken=0,moved=0,stockMoved=0,upper=0,peak=0;};
+    std::array<Result,4> results{};
+    bool ok=true;
+    for(unsigned i=0;i<4;++i){
+        const Rig rig=i==1?Rig::BroadRoller:i==3?Rig::HighStriker:Rig::HeavyRam;
+        const bool high=i>=2;
+        r.selectLevel(4);r.selectRig(rig);r.arcade.freeSmash=true;r.reset();r.paused=false;
+        ok &= r.driver.rig==rig&&r.ticks==0&&r.arcade.broken==0;
+        unsigned peak=0;
+        for(unsigned t=0;t<240&&r.playing();++t){
+            // Matched ground/raised sweep pairs, using ordinary brake, lift and drive actions.
+            const bool drive=t>=90&&t<210;
+            r.advance(drive?1.f:0.f,0,!drive,high&&t<90?1.f:0.f);
+            peak=std::max(peak,r.arcade.moving);
+        }
+        const auto& ar=r.arcade;auto& m=results[i];m.broken=ar.broken;m.peak=peak;
+        m.moved=ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2];
+        for(const auto& g:r.sample){
+            const auto from=r.scene.pos[g.id-1];
+            const float d=std::hypot(g.position.x-from.x,g.position.y-from.y,g.position.z-from.z);
+            if(d>.08f&&g.source==arcadeStockId)++m.stockMoved;
+            if(d>.08f&&g.source>=arcadeTargetFirst&&g.source<arcadeTargetFirst+arcadeTargetCount&&from.y>.50f)++m.upper;
+        }
+        out<<"arm "<<i<<" rig "<<int(rig)<<" radius "<<profile(rig).radius<<" height "<<r.driver.position.y<<" broken "<<m.broken<<" moved "<<m.moved<<" stockMoved "<<m.stockMoved<<" upper "<<m.upper<<" peak "<<peak<<" stock "<<ar.stock<<" bad "<<r.sim.stats().badParticles<<" state "<<int(ar.result)<<std::endl;
+        ok &= ar.result==ArcadeResult::Active&&ar.stock==7500&&r.sim.stats().badParticles==0&&m.broken>0;
+        render(b,r,false,false);ok &= b.save("roster-arm"+std::to_string(i)+".bmp");
+        r.reset();ok &= r.paused&&r.ticks==0&&r.rig==rig&&r.driver.rig==rig&&r.arcade.broken==0;
+    }
+    r.selectLevel(1);r.selectRig(Rig::HighStriker);ok &= r.rig==Rig::HeavyRam&&r.driver.rig==Rig::HeavyRam&&r.driver.cargoCount==925;
+    r.selectLevel(4);ok &= r.driver.rig==Rig::HeavyRam&&r.arcade.broken==0&&r.paused;
+    // Distinct native outcomes, never a skin-only change. No assertion of guaranteed superior demolition.
+    ok &= results[0].broken!=results[1].broken&&results[0].stockMoved!=results[1].stockMoved&&results[2].upper!=results[3].upper;
+    out<<"qualified "<<ok<<std::endl;return ok?0:25;
 }
 int catchSettleDiagnostic(){
     Run r; r.select(true); r.paused=false;
@@ -607,6 +649,7 @@ int witness(){
 }
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
+    if(std::wstring(args)==L"--roster-witness")return rosterWitness();
     if(std::wstring(args)==L"--arcade-witness")return arcadeWitness();
     if(std::wstring(args)==L"--witness")return witness();
     if(std::wstring(args)==L"--catch-witness")return catchWitness();
