@@ -508,3 +508,54 @@ Scene gritbreak::sluiceVault() {
     b.finishLinks();
     return std::move(b.s);
 }
+
+// Catchhouse is a loading platform feeding a real suspended, corner-pinned fabric
+// cradle. The same swept ram runs on its elevated service rail. No scripted cargo
+// relocation or trigger-only collection.
+Scene gritbreak::catchhouseVault(bool withNet) {
+    Builder b;
+    b.s.boxMin=bayMin; b.s.boxMax=bayMax;
+    b.s.ground=true; b.s.substeps=24;
+    b.s.matCount=4;
+    b.s.mat[0]=presetByKey(4)->value(); b.s.matName[0]="Crushable stop";
+    b.s.mat[0].color[0]=.66f; b.s.mat[0].color[1]=.29f; b.s.mat[0].color[2]=.14f;
+    b.s.mat[0].linkBreak=.035f;
+    b.s.mat[1]=presetByKey(5)->value(); b.s.matName[1]="Cargo core";
+    b.s.mat[1].color[0]=.99f; b.s.mat[1].color[1]=.69f; b.s.mat[1].color[2]=.19f;
+    b.s.mat[1].density=1.2f; b.s.mat[1].friction=.42f;
+    b.s.mat[2]=presetByKey(5)->value(); b.s.matName[2]="Steel stage";
+    b.s.mat[2].color[0]=.20f; b.s.mat[2].color[1]=.33f; b.s.mat[2].color[2]=.36f;
+    b.s.mat[3]=presetByKey(3)->value(); b.s.matName[3]="Recovery fabric";
+    b.s.mat[3].color[0]=.12f; b.s.mat[3].color[1]=.68f; b.s.mat[3].color[2]=.56f;
+    b.s.mat[3].linkStiffness=1.1e7f; b.s.mat[3].linkBreak=.40f;
+    b.s.mat[3].friction=.72f; b.s.mat[3].linkDamping=.72f;
+    const auto pin=[](int,int,int)->uint32_t { return kFlagPinned; };
+    // Physical shelf, rail posts and low side rails (not a hidden rigid floor under the net).
+    b.solid({-.58f,.39f,0},61,3,35,2,{},nullptr,pin);
+    for(float x:{-1.12f,-.12f})for(float z:{-.31f,.31f})
+        b.solid({x,.20f,z},4,19,4,2,{},nullptr,pin);
+    for(float x:{.06f,1.38f}) for(float z:{-.50f,.50f})
+        b.solid({x,.15f,z},4,14,4,2,{},nullptr,pin);
+    // Open-bottom crib: three elevated, narrow physical rim rails arrest runaway
+    // cargo but cannot catch it if the suspended cloth is absent.
+    // Low leading sill sits below the shelf: cargo clears it on the way down
+    // but cannot roll backwards off the sagging fabric.
+    b.solid({.06f,.27f,0},2,6,45,2,{},nullptr,pin);
+    b.solid({1.28f,.38f,0},3,10,45,2,{},nullptr,pin);
+    for(float z:{-.45f,.45f})
+        b.solid({.72f,.38f,z},57,10,3,2,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // A light brittle lip makes the loading edge identifiable and physically disruptable.
+    b.solid({.035f,.455f,0},2,3,13,0,{},nullptr,
+        [](int,int y,int)->uint32_t{return y==0?kFlagPinned:0;});
+    b.s.source.resize(b.s.pos.size(),1);
+    b.solid({-.22f,.506f,0},9,9,9,1,{},sphere);
+    b.round();
+    b.s.source.resize(b.s.pos.size(),cargoId);
+    if(withNet){
+        b.cloth({.72f,netHeight,0},67,51,3);
+        b.s.source.resize(b.s.pos.size(),netId);
+    }
+    b.finishLinks();
+    return std::move(b.s);
+}

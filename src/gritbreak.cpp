@@ -30,7 +30,8 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
     if (result != Result::Playing) return;
     breaks = broken;
     Vec3 center{};
-    uint32_t found=0, seated=0;
+    uint32_t found=0; seated=0;
+    float bottom=10;
     bool lost=false, slow=true;
     for (const auto& g : grains) {
         if (g.source != cargoId) continue;
@@ -40,15 +41,29 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
         center.x+=x; center.y+=y; center.z+=z;
         if (!(x>=bayMin.x-.28f && x<=bayMax.x+.28f && y>=-.10f && y<=bayMax.y+.3f &&
               z>=bayMin.z-.28f && z<=bayMax.z+.28f)) lost=true;
-        if (x-r>=catchMin.x && x+r<=catchMax.x && z-r>=catchMin.z &&
-            z+r<=catchMax.z && y+r<=catchMax.y) ++seated;
+        const auto lo=catchhouse?netMin:catchMin, hi=catchhouse?netMax:catchMax;
+        if (x-r>=lo.x && x+r<=hi.x && z-r>=lo.z &&
+            z+r<=hi.z && y+r<=hi.y && (!catchhouse || y-r>=lo.y)) ++seated;
+        bottom=std::min(bottom,y-r);
         slow &= std::hypot(g.velocity.x,g.velocity.y,g.velocity.z) < .18f;
     }
     if (lost || found!=cargoCount || !found) { result=Result::Lost; return; }
     cargo={center.x/found,center.y/found,center.z/found};
     // Requiring the ram to back away rejects a cargo merely held against the pocket.
     const bool clear=std::hypot(position.x-cargo.x,position.z-cargo.z) > ballRadius+.145f;
-    dwell = breaks>0 && seated==found && slow && clear ? dwell+dt : 0;
+    netContact=false;
+    netSag=0;
+    if(catchhouse){
+        // Native cloth must actually underlie the retained cargo. Floor catches do not count.
+        for(const auto& g:grains) if(g.source==netId){
+            netSag=std::max(netSag,netHeight-g.position.y);
+            if(std::hypot(g.position.x-cargo.x,g.position.z-cargo.z)<.10f &&
+               g.position.y+g.radius>=bottom-.035f && g.position.y<=bottom+.055f)
+                netContact=true;
+        }
+        if(bottom<.055f && cargo.y<.12f && !netContact){result=Result::Lost;return;}
+    }
+    dwell = (catchhouse?netContact:breaks>0) && seated==found && slow && clear ? dwell+dt : 0;
     if (dwell >= requiredDwell) result=Result::Deposited;
     else if (elapsed >= deadline) result=Result::Expired;
 }

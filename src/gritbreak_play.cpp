@@ -19,35 +19,34 @@ namespace {
 using namespace gritbreak;
 constexpr float frameDt=1.f/60.f;
 struct Run {
-    Scene scene=sluiceVault();
+    Scene scene;
     Sim sim;
     SimParams params;
     Driver driver;
     std::vector<ParticleSample> sample;
     unsigned ticks=0, seated=0;
     bool paused=true;
-    Run(){
+    Run(){select(false);}
+    void select(bool catchhouse,bool withNet=true){
+        scene=catchhouse?catchhouseVault(withNet):sluiceVault();
+        driver.catchhouse=catchhouse;
         sim.load(scene,true);
         params.boxMin=scene.boxMin; params.boxMax=scene.boxMax;
         std::copy(std::begin(scene.mat),std::end(scene.mat),std::begin(params.mat));
         params.dt=frameDt/scene.substeps;
+        params.airDrag=catchhouse?.7f:0.f;
         reset();
     }
     void read(float dt){
         sim.snapshot(sample);
-        seated=0;
-        for(const auto& g:sample){
-            if(g.source!=cargoId)continue;
-            const auto [x,y,z]=g.position;
-            if(x-g.radius>=catchMin.x && x+g.radius<=catchMax.x &&
-                z-g.radius>=catchMin.z && z+g.radius<=catchMax.z &&
-                y+g.radius<=catchMax.y) ++seated;
-        }
         if(driver.result==Result::Playing) driver.observe(sample,dt,sim.stats().brokenLinks);
+        seated=driver.seated;
     }
     void reset(){
         sim.reset();
-        driver=Driver{};
+        const bool net=driver.catchhouse;
+        driver=Driver{}; driver.catchhouse=net;
+        if(net)driver.position=catchStart;
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
         ticks=0; paused=true; read(0);
     }
@@ -148,10 +147,11 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     quad(bayMin.x,bayMin.z,bayMax.x,bayMax.z,RGB(41,46,46),RGB(94,105,105));
     for(float x=-1.2f;x<1.55f;x+=.2f) b.line(p(x,0,bayMin.z),p(x,0,bayMax.z),RGB(53,59,59));
     for(float z=-.6f;z<.67f;z+=.2f) b.line(p(bayMin.x,0,z),p(bayMax.x,0,z),RGB(53,59,59));
-    quad(catchMin.x,catchMin.z,catchMax.x,catchMax.z,RGB(25,79,70),RGB(72,182,152));
+    const auto lo=r.driver.catchhouse?netMin:catchMin, hi=r.driver.catchhouse?netMax:catchMax;
+    quad(lo.x,lo.z,hi.x,hi.z,r.driver.catchhouse?RGB(25,56,52):RGB(25,79,70),RGB(72,182,152));
     for(int i=0;i<6;++i){
-        float x=catchMin.x+(catchMax.x-catchMin.x)*i/6;
-        b.line(p(x,0,catchMin.z),p(catchMax.x,0,catchMin.z+.075f*(i+1)),RGB(44,108,93),2);
+        float x=lo.x+(hi.x-lo.x)*i/6;
+        b.line(p(x,0,lo.z),p(hi.x,0,lo.z+.075f*(i+1)),RGB(44,108,93),2);
     }
     b.line(p(-1.24f,0,0),p(-.16f,0,0),RGB(120,133,136),2);
     // Actual-particle depth ordering, includes the driven collider as one sprite.
@@ -182,9 +182,9 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.line({ball.x,ball.y-32},{ball.x,ball.y-52},RGB(141,218,224),2);
     b.line({cargo.x,cargo.y-17},{cargo.x,cargo.y-35},RGB(243,187,71),2);
     b.fill(0,0,w,103,RGB(20,27,32));b.line({0,102},{w,102},RGB(62,82,88));
-    b.text(20,12,L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
+    b.text(20,12,r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
     b.text(20,43,L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
-    b.text(20,64,L"Enter  Start / pause     R  Restore vault     Esc  Exit",RGB(154,183,185),15);
+    b.text(20,64,L"Enter  Start / pause     R  Restore     1 / 2  Vault select     Esc  Exit",RGB(154,183,185),15);
     int y=h-100;
     b.fill(0,y,w,100,RGB(20,27,32));b.line({0,y},{w,y},RGB(62,82,88));
     auto state=r.driver.result;
@@ -194,14 +194,16 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.text(20,y+10,status,c,20,FW_BOLD);
     b.text(20,y+37,L"Cargo seated "+std::to_wstring(r.seated)+L" / "+std::to_wstring(r.driver.cargoCount)+
         L"      Fractured bonds "+std::to_wstring(r.driver.breaks)+L"      Sim "+decimal(r.driver.elapsed)+L" s",RGB(205,221,221),16);
-    b.text(20,y+64,state!=Result::Playing?L"Press R to retry.":r.driver.breaks==0?L"Break the partition with a controlled shunt.":
+    b.text(20,y+64,state!=Result::Playing?L"Press R to retry.":r.driver.catchhouse?
+        (r.seated<r.driver.cargoCount?L"Shunt the gold off the shelf onto the fabric.":L"Withdraw and let the suspended fabric catch settle."):
+        r.driver.breaks==0?L"Break the partition with a controlled shunt.":
         r.seated<r.driver.cargoCount?L"Push the gold salvage into the teal receiver.":L"Back the ram away and let the cargo settle.",RGB(135,172,175),15);
     int bx=std::max(w-230,20);
     b.fill(bx,y+16,199,7,RGB(48,62,64));
     b.fill(bx,y+16,int(199*std::min(1.f,r.driver.dwell/requiredDwell)),7,RGB(83,211,153));
     const float speed=std::hypot(r.driver.velocity.x,r.driver.velocity.z);
     b.text(bx,y+31,L"RAM "+decimal(speed)+L" m/s",RGB(156,218,221),14,FW_BOLD);
-    b.text(bx,y+51,boost?L"IMPACT BOOST":L"PRECISION DRIVE",boost?RGB(248,139,83):RGB(153,183,186),14);
+    b.text(bx,y+51,r.driver.catchhouse?L"NET SAG "+decimal(r.driver.netSag*100)+L" cm":boost?L"IMPACT BOOST":L"PRECISION DRIVE",boost?RGB(248,139,83):RGB(153,183,186),14);
 }
 struct Window {
     Run run;
@@ -219,7 +221,7 @@ struct Window {
         if(run.paused||run.driver.result!=Result::Playing){carry=0;return;}
         carry+=std::min(.07,elapsed);
         for(int i=0;i<2&&carry>=frameDt;++i,carry-=frameDt){
-            const float gain=boost?1.f:.24f;
+            const float gain=boost?1.f:(run.driver.catchhouse?.15f:.24f);
             run.advance((float(right)-float(left))*gain,(float(down)-float(up))*gain,brake);
         }
         carry=std::min(carry,double(frameDt));
@@ -244,6 +246,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp==VK_RETURN)v->run.paused=!v->run.paused;
                 if(wp==VK_TAB)v->top=!v->top;
                 if(wp=='R'){v->run.reset();v->release();}
+                if(wp=='1'||wp=='2'){v->run.select(wp=='2');v->release();v->top=false;}
                 if(wp==VK_ESCAPE)DestroyWindow(wnd);
             }return 0;
         case WM_KEYUP:v->key(wp,false);return 0;
@@ -252,6 +255,42 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
         }
     }catch(const std::exception& e){MessageBoxA(wnd,e.what(),"GRITBREAK error",MB_OK|MB_ICONERROR);DestroyWindow(wnd);return 0;}
     return DefWindowProcW(wnd,msg,wp,lp);
+}
+int catchWitness(){
+    Run r; r.select(true); Bitmap b(1120,760);
+    render(b,r,false,false); if(!b.save("catch-start.bmp"))return 20;
+    std::ofstream out("catch-witness.txt");
+    auto trial=[&](bool net){
+        r.select(true,net); r.paused=false;
+        float maxSag=0;
+        for(int t=0;t<900 && r.driver.result==Result::Playing;++t){
+            const float target=.26f;
+            float x=t<60?0:t<360?std::clamp((target-r.driver.position.x)*3.f,-.15f,.15f):t<420?-.6f:0;
+            bool brake=t<60||t>=420||(t<360&&std::abs(target-r.driver.position.x)<.018f);
+            r.advance(x,0,brake);
+            maxSag=std::max(maxSag,r.driver.netSag);
+            if(t%24==0 || r.driver.result!=Result::Playing)
+                out<<t<<" ram "<<r.driver.position.x<<" cargo "<<r.driver.cargo.x<<","<<r.driver.cargo.y<<","<<r.driver.cargo.z
+                    <<" seated "<<r.seated<<" sag "<<r.driver.netSag<<" contact "<<r.driver.netContact<<" dwell "<<r.driver.dwell<<" state "<<int(r.driver.result)<<std::endl;
+            if(net&&t==240){render(b,r,false,false);b.save("catch-mid.bmp");}
+        }
+        render(b,r,false,false);b.save(net?"catch-result.bmp":"catch-no-net.bmp");
+        out<<"net="<<net<<" result="<<int(r.driver.result)<<" seated="<<r.seated<<"/"<<r.driver.cargoCount
+            <<" maxSag="<<maxSag<<" bad="<<r.sim.stats().badParticles<<" ticks="<<r.ticks<<std::endl;
+        return r.driver.result==Result::Deposited;
+    };
+    const bool won=trial(true);
+    const bool good=won&&r.driver.netContact&&r.sim.stats().badParticles==0;
+    out<<"caught grains="<<r.sample.size()<<" links="<<r.scene.links.size()<<" broken="<<r.driver.breaks<<" contact="<<r.driver.netContact<<std::endl;
+    render(b,r,true,false);b.save("catch-survey.bmp");
+    r.reset();
+    const bool reset=r.ticks==0&&r.paused&&r.driver.seated==0&&r.driver.breaks==0&&std::abs(r.driver.cargo.x+.22f)<.001f;
+    const bool falseWin=trial(false);
+    const bool dropped=r.driver.result==Result::Lost&&r.sim.stats().badParticles==0;
+    r.select(false); const bool sluice=r.paused&&r.ticks==0&&r.driver.cargoCount==925&&std::abs(r.driver.cargo.x-.55f)<.001f;
+    r.select(true); const bool back=r.paused&&r.driver.cargoCount==257&&r.driver.catchhouse;
+    out<<"reset="<<reset<<" dropped="<<dropped<<" sluice="<<sluice<<" back="<<back<<std::endl;
+    return good&&!falseWin&&dropped&&reset&&sluice&&back?0:21;
 }
 int witness(){
     Run r; Bitmap b(1120,760);
@@ -287,6 +326,7 @@ int witness(){
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--witness")return witness();
+    if(std::wstring(args)==L"--catch-witness")return catchWitness();
     Window v;
     WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));cls.lpszClassName=L"GritbreakVault";
     if(!RegisterClassW(&cls))return 1;

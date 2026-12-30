@@ -73,6 +73,32 @@ int main() {
     expired.elapsed=deadline; expired.cargoCount=1;
     expired.observe({&settled,1},.1f,1);
     require(expired.result==Result::Expired,"timeout must offer retry");
+    // Catchhouse adds physically linked cloth rather than another floor trigger.
+    auto catchScene=catchhouseVault(), emptyCatch=catchhouseVault(false);
+    require(catchScene.pos.size()>emptyCatch.pos.size(),"net particles missing");
+    require(std::count(catchScene.source.begin(),catchScene.source.end(),netId)==67*51,"net grid identity");
+    unsigned netLinks=0,pins=0;
+    for(size_t i=0;i<catchScene.source.size();++i)
+        if(catchScene.source[i]==netId&&(catchScene.phase[i]&kFlagPinned))++pins;
+    for(const auto& l:catchScene.links)
+        if(catchScene.source[l.a]==netId) {
+            require(catchScene.source[l.b]==netId,"net links must remain self-contained");
+            ++netLinks;
+        }
+    require(netLinks>10000&&pins==64,"fabric needs true corner-fixed links");
+    require(std::equal(emptyCatch.source.begin(),emptyCatch.source.end(),catchScene.source.begin()),"no-net comparison changes stock identity");
+    ParticleSample catchCargo{1,{.65f,.26f,0},{},.01f,1,cargoId};
+    ParticleSample catchFabric{2,{.65f,.24f,0},{},.01f,3,netId};
+    auto netExercise=[&](bool net,bool floor){
+        Driver d;d.catchhouse=true;d.position=catchStart;d.cargoCount=1;
+        auto cargo=catchCargo;if(floor)cargo.position.y=.01f;
+        ParticleSample trials[]={cargo,catchFabric};
+        for(int i=0;i<8;++i)d.observe({trials,size_t(net?2:1)},.0834f,0);
+        return d.result;
+    };
+    require(netExercise(true,false)==Result::Deposited,"actual seated fabric cargo should be accepted");
+    require(netExercise(false,false)==Result::Playing,"merely inside net bounds must not score");
+    require(netExercise(false,true)==Result::Lost,"fallen cargo cannot score");
     std::cout << scene.pos.size() << " actual starting grains, " << scene.links.size()
               << " native bonds, " << weak << " weakened mortar bonds, " << cargo
               << " cargo grains; CPU contract passed\n";
