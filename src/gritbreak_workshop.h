@@ -1,6 +1,7 @@
 // GPL-3.0-only. Transactional arena authoring shared by Windows and CPU checks.
 #pragma once
 #include "gritbreak.h"
+#include <algorithm>
 #include <deque>
 #include <sstream>
 #include <string>
@@ -87,6 +88,55 @@ struct ArenaWorkshop {
             if(field==0){if(o.target==-1){o.material=3;o.support=2;}else if(o.target>=0&&o.target<=2&&o.material==3){o.material=1;o.support=1;}}
         }else{auto& o=a.stock[row-1-a.solids.size()];stockField(o,field)+=delta*(field==0?100:1);}
         return replace(std::move(a));
+    }
+    // A rigid authoring translation changes both stock corners together.
+    // This is an edit of the starting descriptor, never a live particle move.
+    static void translate(ArenaSolid& o,int dx,int dy,int dz){
+        o.x+=dx;o.y+=dy;o.z+=dz;
+    }
+    static void translate(ArenaStock& o,int dx,int dy,int dz){
+        o.x+=dx;o.hiX+=dx;o.y+=dy;o.z+=dz;o.hiZ+=dz;
+    }
+    bool nudge(int dx,int dy,int dz){
+        if(!row){status="Select an object to move";return false;}
+        if(dx< -300||dx>300||dy< -300||dy>300||dz< -300||dz>300){
+            status="Move outside authoring range";return false;
+        }
+        auto a=draft;
+        if(isSolid())translate(a.solids[row-1],dx,dy,dz);
+        else translate(a.stock[row-1-a.solids.size()],dx,dy,dz);
+        return replace(std::move(a));
+    }
+    bool duplicate(){
+        if(!row){status="Select an object to duplicate";return false;}
+        const bool solid=isSolid();
+        const auto count=solid?draft.solids[row-1].nx*draft.solids[row-1].ny*draft.solids[row-1].nz:
+            draft.stock[row-1-draft.solids.size()].count;
+        if(draft.solids.size()+draft.stock.size()>=64||preview.pos.size()+size_t(count)>60000){
+            status="Duplicate exceeds authoring budget";return false;
+        }
+        // Deterministic closest-first 5 cm horizontal offsets within the arena
+        // spread. Preserve height, complete descriptor and existing object order.
+        struct Offset {int x,z;};
+        std::vector<Offset> offsets;
+        for(int x=-290;x<=290;x+=5)for(int z=-135;z<=135;z+=5)
+            if(x||z)offsets.push_back({x,z});
+        std::sort(offsets.begin(),offsets.end(),[](const Offset& a,const Offset& b){
+            const int aa=a.x*a.x+a.z*a.z,bb=b.x*b.x+b.z*b.z;
+            if(aa!=bb)return aa<bb;
+            if(a.x!=b.x)return a.x>b.x;
+            return a.z>b.z;
+        });
+        for(const auto d:offsets){
+            auto a=draft;
+            if(solid){auto o=a.solids[row-1];translate(o,d.x,0,d.z);a.solids.push_back(o);}
+            else{auto o=a.stock[row-1-a.solids.size()];translate(o,d.x,0,d.z);a.stock.push_back(o);}
+            if(replace(std::move(a))){
+                row=solid?draft.solids.size():rows()-1;field=0;
+                status="Duplicated at nearest legal 5 cm offset";return true;
+            }
+        }
+        status="No legal 5 cm duplicate placement";return false;
     }
     bool remove(){
         if(!row){status="Select an object to remove";return false;}

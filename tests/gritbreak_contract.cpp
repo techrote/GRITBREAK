@@ -100,6 +100,81 @@ int main() {
     require(history.undoCount()==ArenaWorkshop::historyLimit,"bounded history no unlimited snapshots");
     for(size_t n=0;n<ArenaWorkshop::historyLimit;n++)require(history.undo(),"retained history reverses");
     require(!history.undo()&&history.redoCount()==ArenaWorkshop::historyLimit,"oldest evicted entry cannot be undone");
+    // Whole-object transforms are atomic descriptor edits, not live state edits.
+    ArenaWorkshop transforms(workshopStarter());
+    transforms.row=1;transforms.field=4;
+    require(transforms.nudge(2,0,0)&&transforms.draft.solids[0].x==author.solids[0].x+2,
+        "solid nudge translates centre in one edit");
+    require(transforms.preview.pos.size()==custom.pos.size()&&transforms.preview.links.size()==custom.links.size()&&
+        transforms.preview.source==custom.source&&transforms.preview.phase==custom.phase&&
+        std::abs(transforms.preview.pos[0].x-custom.pos[0].x-.02f)<1e-5f,
+        "solid nudge moves actual native grain positions without changing role/count");
+    const auto solidMoved=transforms.preview;
+    require(transforms.undo()&&identicalScene(transforms.preview,custom)&&transforms.row==1&&transforms.field==4,
+        "solid nudge undo exact");
+    require(!transforms.nudge(-100,0,0)&&transforms.redoCount()==1&&identicalScene(transforms.preview,custom),
+        "obstructed move preserves redo and valid geometry");
+    require(!transforms.nudge(std::numeric_limits<int>::max(),0,0)&&transforms.redoCount()==1,
+        "out-of-range move rejected before integer addition");
+    require(transforms.redo()&&identicalScene(transforms.preview,solidMoved),"solid nudge redo exact");
+    require(transforms.undo(),"restore original before stock move");
+    transforms.row=1+author.solids.size();transforms.field=2;
+    const auto stockBefore=author.stock[0];
+    require(transforms.nudge(2,3,-3),"stock translation in all axes");
+    const auto stockMoved=transforms.draft.stock[0];
+    require(stockMoved.x==stockBefore.x+2&&stockMoved.hiX==stockBefore.hiX+2&&
+        stockMoved.z==stockBefore.z-3&&stockMoved.hiZ==stockBefore.hiZ-3&&stockMoved.y==stockBefore.y+3&&
+        stockMoved.count==stockBefore.count,"both stock corners move and finite count/footprint remains");
+    const auto stockMovedScene=transforms.preview;
+    const size_t firstStock=custom.pos.size()-3400;
+    require(stockMovedScene.pos.size()==custom.pos.size()&&stockMovedScene.source==custom.source&&
+        std::abs(stockMovedScene.pos[firstStock].x-custom.pos[firstStock].x-.02f)<1e-5f&&
+        std::abs(stockMovedScene.pos[firstStock].y-custom.pos[firstStock].y-.03f)<1e-5f&&
+        std::abs(stockMovedScene.pos[firstStock].z-custom.pos[firstStock].z+.03f)<1e-5f,
+        "stock nudge produces actual shifted native starting positions");
+    require(transforms.undo()&&identicalScene(transforms.preview,custom)&&
+        transforms.row==1+author.solids.size()&&transforms.field==2,"stock nudge exact undo and selection");
+    require(transforms.redo()&&identicalScene(transforms.preview,stockMovedScene),"stock nudge exact redo");
+    require(transforms.undo(),"restore original before duplication");
+    transforms.row=1;transforms.field=3;const auto oldSolid=author.solids[0];
+    require(transforms.duplicate()&&transforms.draft.solids.size()==author.solids.size()+1&&
+        transforms.row==transforms.draft.solids.size()&&transforms.field==0,"clone selects appended actual solid");
+    const auto clone=transforms.draft.solids.back();
+    const auto clonedScene=transforms.preview;
+    require(clone.target==oldSolid.target&&clone.material==oldSolid.material&&clone.support==oldSolid.support&&
+        clone.seam==oldSolid.seam&&clone.nx==oldSolid.nx&&clone.ny==oldSolid.ny&&clone.nz==oldSolid.nz&&
+        clone.y==oldSolid.y&&((clone.x-oldSolid.x)%5==0)&&((clone.z-oldSolid.z)%5==0)&&
+        (clone.x!=oldSolid.x||clone.z!=oldSolid.z),"clone retains complete native authoring descriptor at legal offset");
+    require(clonedScene.pos.size()==custom.pos.size()+size_t(oldSolid.nx*oldSolid.ny*oldSolid.nz)&&
+        clonedScene.links.size()>custom.links.size(),"clone contributes actual grains and native bonds");
+    require(transforms.undo()&&identicalScene(transforms.preview,custom)&&transforms.row==1&&transforms.field==3,
+        "solid clone undo restores exact native scene and old selection");
+    require(transforms.redo()&&identicalScene(transforms.preview,clonedScene)&&
+        transforms.row==transforms.draft.solids.size(),"solid clone redo exact");
+    require(transforms.undo(),"restore original before stock clone");
+    require(transforms.add(true),"create small finite stock parcel");
+    const auto smallStock=transforms.draft.stock.back();
+    const auto beforeStockClone=transforms.preview;
+    require(transforms.duplicate()&&transforms.row==transforms.rows()-1&&
+        transforms.preview.pos.size()==beforeStockClone.pos.size()+size_t(smallStock.count)&&
+        transforms.preview.links.size()==beforeStockClone.links.size(),"clone finite parcel adds exact count and no links");
+    const auto cloneStock=transforms.draft.stock.back();const auto clonedStockScene=transforms.preview;
+    require(cloneStock.count==smallStock.count&&cloneStock.y==smallStock.y&&
+        cloneStock.hiX-cloneStock.x==smallStock.hiX-smallStock.x&&
+        cloneStock.hiZ-cloneStock.z==smallStock.hiZ-smallStock.z,
+        "stock clone preserves finite count and full footprint");
+    require(transforms.undo()&&identicalScene(transforms.preview,beforeStockClone)&&
+        transforms.redoCount()==1,"stock clone undo restores exact native scene");
+    transforms.row=0;transforms.field=0;
+    require(!transforms.nudge(1,0,0)&&!transforms.duplicate()&&transforms.redoCount()==1,
+        "seed is not an object; refusal preserves redo");
+    require(transforms.redo()&&identicalScene(transforms.preview,clonedStockScene),"stock clone redo exact");
+    auto large=author;large.solids.push_back({0,1,0,65,0,70,0,130,5,60});
+    ArenaWorkshop full(large);full.row=full.draft.solids.size();
+    auto fullCount=full.preview.pos.size();
+    require(!full.duplicate()&&full.preview.pos.size()==fullCount&&full.undoCount()==0&&full.redoCount()==0,
+        "clone refuses actual grain budget without modifying staged source");
+    std::cout<<"Workshop transforms: actual solid/stock nudge, clone, undo/redo and refusal contracts passed\n";
     auto rejected=[](std::string str){try{std::istringstream in(str);readArena(in);return false;}catch(const std::runtime_error&){return true;}};
     require(rejected(saved.str()+"solid 0 1 1 65 2 2 2 2 2 2\n"),"post-end records rejected");
     require(rejected("GRITARENA 2\nseed 73\nend\n"),"unsupported schema rejected");
