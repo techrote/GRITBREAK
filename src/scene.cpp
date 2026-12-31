@@ -11,6 +11,9 @@
 #include <functional>
 #include <random>
 #include <stdexcept>
+#include <sstream>
+#include <locale>
+#include <limits>
 
 namespace {
 constexpr float R = 0.01f;                 // grain radius in meters
@@ -839,4 +842,107 @@ Scene gritbreak::pressHall(){
     b.wholeLayers=false;b.sand(2400,{.63f,0,-.21f},1.38f,.21f);
     b.s.source.resize(b.s.pos.size(),arcadeStockId);
     b.finishLinks();return std::move(b.s);
+}
+
+
+// Editable Arcade layout v1. Units are whole centimetres, lattice dimensions
+// are grain counts at the existing 2 cm pitch; no imported mesh or GPU code.
+namespace {
+void validateArena(const gritbreak::ArenaSpec& a) {
+    using namespace gritbreak;
+    if(a.solids.size()<2||a.solids.size()+a.stock.size()>64)
+        throw std::runtime_error("Arena: expected 2-64 total objects");
+    unsigned total=0,mask=0;
+    struct Bounds { float x,y,z,X,Y,Z; };
+    std::vector<Bounds> boxes;
+    auto place=[&](Bounds b){
+        if(b.x<bayMin.x-.0001f||b.y<-.0001f||b.z<bayMin.z-.0001f||
+           b.X>bayMax.x+.0001f||b.Y>bayMax.y+.0001f||b.Z>bayMax.z+.0001f)
+            throw std::runtime_error("Arena: object outside playable bounds");
+        for(const auto& c:boxes)
+            if(b.x<c.X-.0001f&&b.X>c.x+.0001f&&b.y<c.Y-.0001f&&b.Y>c.y+.0001f&&b.z<c.Z-.0001f&&b.Z>c.z+.0001f)
+                throw std::runtime_error("Arena: overlapping initial objects");
+        // Keep the spawn clear for the widest roster collider.
+        if(b.x<start.x+.255f&&b.X>start.x-.255f&&b.y<.51f&&b.z<.255f&&b.Z>-.255f)
+            throw std::runtime_error("Arena: reserved starting lane obstructed");
+        boxes.push_back(b);
+    };
+    for(const auto& o:a.solids){
+        if(o.target< -1||o.target>2||o.material<1||o.material>3||o.support<0||o.support>3||
+           o.seam<20||o.seam>100||o.nx<2||o.nx>145||o.ny<2||o.ny>55||o.nz<2||o.nz>68||
+           o.x< -136||o.x>155||o.y<0||o.y>110||o.z< -68||o.z>68)
+            throw std::runtime_error("Arena: invalid solid dimensions or role");
+        if(o.target<0?(o.material!=3||o.support!=2):(o.material==3||o.support==2))
+            throw std::runtime_error("Arena: fixed hardware vs breakable target role");
+        if(o.support==3&&o.nz<5)throw std::runtime_error("Arena: shoulder support needs 5+ depth cells");
+        if(o.target>=0)mask|=1u<<o.target;
+        total+=unsigned(o.nx*o.ny*o.nz);
+        if(total>60000)throw std::runtime_error("Arena: 60000-grain authoring budget exceeded");
+        place({(o.x-o.nx)*.01f,(o.y-o.ny)*.01f,(o.z-o.nz)*.01f,(o.x+o.nx)*.01f,(o.y+o.ny)*.01f,(o.z+o.nz)*.01f});
+    }
+    if(std::popcount(mask)<2)throw std::runtime_error("Arena: at least two independent target groups required");
+    for(const auto& o:a.stock){
+        if(o.count<1||o.count>30000||o.x< -136||o.hiX>155||o.z< -68||o.hiZ>68||
+           o.x>155||o.hiX< -136||o.z>68||o.hiZ< -68||o.hiX-o.x<8||o.hiZ-o.z<8||o.y<0||o.y>110)
+            throw std::runtime_error("Arena: invalid stock bounds or count");
+        total+=unsigned(o.count);
+        if(total>60000)throw std::runtime_error("Arena: 60000-grain authoring budget exceeded");
+        const float loX=o.x*.01f,loZ=o.z*.01f,hiX=o.hiX*.01f,hiZ=o.hiZ*.01f;
+        const int nx=std::max(1,int((hiX-loX)/.0224f-.5f)),nz=std::max(1,int((hiZ-loZ)/.0224f-.5f));
+        const float top=o.y*.01f+.0205f+float((o.count-1)/(nx*nz))*.0144f;
+        place({loX,o.y*.01f,loZ,hiX,top,hiZ});
+    }
+}
+}
+gritbreak::ArenaSpec gritbreak::readArena(std::istream& in){
+    ArenaSpec s;std::string line;unsigned lineno=0;bool header=false,seedSeen=false,done=false;
+    // A character-level bounded read avoids allocating attacker-sized lines.
+    for(char ch;in.get(ch);){
+        if(ch!='\n'){if(line.size()>=256)throw std::runtime_error("Arena: line too long");line+=ch;continue;}
+        ++lineno;
+        if(lineno>256)throw std::runtime_error("Arena: too many lines");
+        std::istringstream row(line.substr(0,line.find('#')));row.imbue(std::locale::classic());line.clear();
+        std::string key,extra;if(!(row>>key))continue;
+        bool ok=true;
+        if(!header){int version=0;ok=key=="GRITARENA"&&bool(row>>version)&&version==1;header=ok;}
+        else if(done)ok=false;
+        else if(key=="seed"&&!seedSeen){long long seed=-1;ok=bool(row>>seed)&&seed>=0&&seed<=4294967295LL;if(ok)s.seed=static_cast<unsigned>(seed);seedSeen=ok;}
+        else if(key=="solid"){ArenaSolid o{};ok=bool(row>>o.target>>o.material>>o.support>>o.seam>>o.x>>o.y>>o.z>>o.nx>>o.ny>>o.nz);if(ok)s.solids.push_back(o);}
+        else if(key=="stock"){ArenaStock o{};ok=bool(row>>o.count>>o.x>>o.y>>o.z>>o.hiX>>o.hiZ);if(ok)s.stock.push_back(o);}
+        else if(key=="end"){done=true;}
+        else ok=false;
+        if(!ok||row>>extra)throw std::runtime_error("Arena: malformed line "+std::to_string(lineno));
+        if(s.solids.size()+s.stock.size()>64)throw std::runtime_error("Arena: too many objects");
+    }
+    if(in.bad()||!line.empty()||!header||!seedSeen||!done)throw std::runtime_error("Arena: incomplete file (final newline required)");
+    validateArena(s);return s;
+}
+void gritbreak::writeArena(std::ostream& out,const ArenaSpec& s){
+    validateArena(s);
+    // Assemble in classic locale so save/reopen is independent of machine locale.
+    std::ostringstream data;data.imbue(std::locale::classic());
+    data<<"GRITARENA 1\nseed "<<s.seed<<'\n';
+    for(const auto& o:s.solids)data<<"solid "<<o.target<<' '<<o.material<<' '<<o.support<<' '<<o.seam<<' '<<o.x<<' '<<o.y<<' '<<o.z<<' '<<o.nx<<' '<<o.ny<<' '<<o.nz<<'\n';
+    for(const auto& o:s.stock)data<<"stock "<<o.count<<' '<<o.x<<' '<<o.y<<' '<<o.z<<' '<<o.hiX<<' '<<o.hiZ<<'\n';
+    data<<"end\n";out<<data.str();
+    if(!out)throw std::runtime_error("Arena: write failed");
+}
+Scene gritbreak::authoredArena(const ArenaSpec& a){
+    validateArena(a);Builder b;b.rng.seed(a.seed);
+    b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Loose stock";
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Brittle masonry";b.s.mat[1].linkBreak=.047f;
+    b.s.mat[2]=presetByKey(10)->value();b.s.matName[2]="Concrete ribs";b.s.mat[2].linkBreak=.065f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Pinned rail";b.s.mat[3].color[0]=.2f;b.s.mat[3].color[1]=.43f;b.s.mat[3].color[2]=.47f;
+    for(const auto& o:a.solids){
+        b.solid({o.x*.01f,o.y*.01f,o.z*.01f},o.nx,o.ny,o.nz,o.material,{},nullptr,
+            [o](int,int y,int z)->uint32_t{return o.support==2||(o.support==1&&y==0)||(o.support==3&&(z<2||z>=o.nz-2))?kFlagPinned:0;},
+            [o](int,int y,int z,int,int Y,int Z)->Builder::Bond{
+                return {unsigned(o.material),(y/7!=Y/7||z/10!=Z/10)?o.seam*.01f:1.f};});
+        b.s.source.resize(b.s.pos.size(),o.target<0?3:arcadeTargetFirst+o.target);
+    }
+    b.wholeLayers=false;
+    for(const auto& o:a.stock){b.sand(o.count,{o.x*.01f,o.y*.01f,o.z*.01f},o.hiX*.01f,o.hiZ*.01f);b.s.source.resize(b.s.pos.size(),arcadeStockId);}
+    b.finishLinks();
+    return std::move(b.s);
 }

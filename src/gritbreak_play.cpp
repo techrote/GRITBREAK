@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <filesystem>
+#include <optional>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -31,17 +33,19 @@ struct Run {
     float platen=pressTop;
     bool paused=true;
     int level=1;
+    std::optional<ArenaSpec> custom;
     Rig rig=Rig::HeavyRam;
     Run(){select(false);}
     void select(bool catchhouse,bool withNet=true){selectLevel(catchhouse?2:1,withNet);}
-    bool arcadeMode() const{return level==4||level==8||level==9||level==10||level==11||level==12||level==13||level==14;}
+    bool arcadeMode() const{return level==4||level==8||level==9||level==10||level==11||level==12||level==13||level==14||level==15;}
     bool playing() const{return arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
     float driveGain(bool boost) const{return boost?1.f:(level==2?.15f:level==3?.19f:arcadeMode()?profile(rig).precision:.24f);}
     void selectLevel(int which,bool modifier=true){
+        if(which==15&&!custom)return;
         level=which;
         rig=Rig::HeavyRam;
-        scene=level==14?pressHall():level==13?cantileverHall(!modifier):level==12?scrapBank():level==11?siloSpill(!modifier):level==10?twinBins(!modifier):level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
-        arcade.freeSmash=level==8||level==9||level==10||level==11||level==12||level==13||level==14;
+        scene=level==15?authoredArena(*custom):level==14?pressHall():level==13?cantileverHall(!modifier):level==12?scrapBank():level==11?siloSpill(!modifier):level==10?twinBins(!modifier):level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
+        arcade.freeSmash=level==8||level==9||level==10||level==11||level==12||level==13||level==14||level==15;
         bankFeedback=modifier;
         driver.catchhouse=level==2;
         driver.tailings=level==3;
@@ -262,11 +266,11 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         b.fill(x,12,74,22,i==r.level?RGB(42,95,91):RGB(35,49,53));
         b.text(x+8,14,i==1?L"1 SLUICE":i==2?L"2 NET":i==3?L"3 MUD":L"4 SMASH",RGB(185,219,215),12,FW_BOLD);
     }
-    b.text(20,12,r.arcadeMode()?(r.level==14?L"GRITBREAK  /  PRESS HALL":r.level==13?L"GRITBREAK  /  CANTILEVER HALL":r.level==12?L"GRITBREAK  /  SCRAP BANK":r.level==11?L"GRITBREAK  /  SILO SPILL":r.level==10?L"GRITBREAK  /  TWIN BINS":r.level==9?L"GRITBREAK  /  TRIPWORKS":r.level==8?L"GRITBREAK  /  TRANSFER WORKS":L"GRITBREAK  /  ARCADE YARD"):r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
+    b.text(20,12,r.arcadeMode()?(r.level==15?L"GRITBREAK  /  CUSTOM ARENA":r.level==14?L"GRITBREAK  /  PRESS HALL":r.level==13?L"GRITBREAK  /  CANTILEVER HALL":r.level==12?L"GRITBREAK  /  SCRAP BANK":r.level==11?L"GRITBREAK  /  SILO SPILL":r.level==10?L"GRITBREAK  /  TWIN BINS":r.level==9?L"GRITBREAK  /  TRIPWORKS":r.level==8?L"GRITBREAK  /  TRANSFER WORKS":L"GRITBREAK  /  ARCADE YARD"):r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
     b.text(20,43,r.level==14?L"Q lower / E raise broad hydraulic platen    Tab survey view    Enter pause":L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
     b.text(20,64,r.arcadeMode()?L"Q / E  Lift   Enter  Pause   R  Reset   F  Free / contract   1-3 Legacy   4 Arcade":
         L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1-3 Legacy     4 Arcade     Esc  Exit",RGB(154,183,185),15);
-    if(r.arcadeMode())b.text(20,84,r.level==14?L"4 Yard / 1-3 Legacy / F free or contract / P Press Hall / R restore":L"5 Ram / 6 Roller / 7 Striker / 8 Transfer / 9 Tripworks / 0 Twin / B Silo / N Bank / M Tower / P Press",RGB(185,219,215),14);
+    if(r.arcadeMode())b.text(20,84,r.level==15?L"5/6/7 Rigs / 4 Yard / 1-3 Legacy / C Custom / F free or contract / R restore":r.level==14?L"4 Yard / 1-3 Legacy / F free or contract / P Press Hall / R restore":L"5 Ram / 6 Roller / 7 Striker / 8 Transfer / 9 Tripworks / 0 Twin / B Silo / N Bank / M Tower / P Press",RGB(185,219,215),14);
     if(r.level==9&&w>=990)b.text(w-515,84,L"Tripworks: lift Striker 53 cm",RGB(185,219,215),13);
     if(r.level==12&&w>=990)b.text(w-280,84,L"Sweep or bypass bank",RGB(185,219,215),13);
     if(r.level==11&&w>=990)b.text(w-320,84,L"Roller: raise slightly, drive left; withdraw",RGB(185,219,215),13);
@@ -279,7 +283,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         const bool met=state==ArcadeResult::Cleared, failed=state==ArcadeResult::Expired||state==ArcadeResult::Invalid;
         std::wstring status=met?L"DESTRUCTION CONTRACT CLEARED":state==ArcadeResult::Expired?L"TIME UP / PARTIAL SCORE":
             state==ArcadeResult::Invalid?L"INVALID SIMULATION / RESET":r.paused?L"ARCADE READY / PAUSED":
-            ar.freeSmash?L"FREE SMASH / UNRANKED":r.level==14?L"CRUSH BOTH TEST BEAMS":r.level==13?L"DEMOLISH TOWER AND TRAYS":r.level==11?L"DEMOLISH GATE AND APRON":(r.level==8||r.level==9||r.level==10||r.level==11)?L"DEMOLISH CARRIER AND RECEIVERS":L"DEMOLISH THREE WALLS";
+            ar.freeSmash?L"FREE SMASH / UNRANKED":r.level==15?L"DAMAGE AUTHORED TARGET GROUPS":r.level==14?L"CRUSH BOTH TEST BEAMS":r.level==13?L"DEMOLISH TOWER AND TRAYS":r.level==11?L"DEMOLISH GATE AND APRON":(r.level==8||r.level==9||r.level==10||r.level==11)?L"DEMOLISH CARRIER AND RECEIVERS":L"DEMOLISH THREE WALLS";
         b.text(20,y+8,status,met?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
         const int bx=std::max(w-300,20);
         b.fill(20,y+39,bx-38,7,RGB(48,62,64));
@@ -358,6 +362,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp==VK_TAB)v->top=!v->top;
                 if(wp=='R'){v->run.reset();v->release();}
                 if(wp=='1'||wp=='2'||wp=='3'||wp=='4'||wp=='8'||wp=='9'||wp=='0'){v->run.selectLevel(wp=='0'?10:int(wp-'0'));v->release();v->top=false;}
+                if(wp=='C'&&v->run.custom){v->run.selectLevel(15);v->release();v->top=false;}
                 if(wp=='P'){v->run.selectLevel(14);v->release();v->top=false;}
                 if(wp=='M'){v->run.selectLevel(13);v->release();v->top=false;}if(wp=='N'){v->run.selectLevel(12);v->release();v->top=false;}
                 if(wp=='B'){v->run.selectLevel(11);v->release();v->top=false;}
@@ -915,6 +920,16 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--tail-witness")return tailWitness();
     if(std::wstring(args)==L"--lift-witness")return liftWitness();
     Window v;
+    std::wstring command(args);
+    if(command.rfind(L"--arena ",0)==0){
+        auto path=command.substr(8);
+        if(path.size()>=2&&path.front()==L'"'&&path.back()==L'"')path=path.substr(1,path.size()-2);
+        if(path.empty()||path.find(L'"')!=std::wstring::npos)throw std::runtime_error("Usage: --arena filename");
+        std::ifstream input{std::filesystem::path(path)};
+        if(!input)throw std::runtime_error("Could not open custom arena file");
+        v.run.custom=readArena(input);
+        v.run.selectLevel(15);
+    }else if(command.rfind(L"--arena",0)==0)throw std::runtime_error("Usage: --arena filename");
     WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));cls.lpszClassName=L"GritbreakVault";
     if(!RegisterClassW(&cls))return 1;
     HWND wnd=CreateWindowExW(0,cls.lpszClassName,L"GRITBREAK - Demolition arenas",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1120,760,nullptr,nullptr,inst,&v);

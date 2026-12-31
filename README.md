@@ -55,3 +55,7 @@ A tall linked cantilever supports its own overhanging mass above two brittle tra
 ## Press Hall (key P)
 
 Operate a separate wide hydraulic platen rather than another rolling sphere. Q lowers and E raises the entire native 2,448-grain gripped head; release to hold its current height. Two independent supported brittle beams below are genuinely crushed by the moving head's contact. Enter toggles pause, Tab surveys, R restores a clean authored setup, F toggles the existing timed destruction contract/free-smash. Press Hall starts as free-smash; select a numbered or lettered arena to return to its normal driving roster. Press hardware is excluded from points. The normal contract cleared in 90 native ticks with 8,142 actual target bond fractures and 3,072 displaced target grains; matched idle and short-stroke controls had zero damage. In free-smash the head can retract and leave the physically broken beams. This is a kinematic industrial grip actuating native contact, not a force-feedback hydraulic simulation or foreground-human playtest. See the journal.
+
+
+### Editable arcade layouts (draft)
+Copy and edit [Relay Yard](examples/gritbreak/relay-yard.arena), then launch the standalone evaluator with `--arena "path.arena"`. See [the versioned format and controls](docs/GRITBREAK-BUILD.md#custom-native-arenas-draft). New custom layouts are native construction and host-qualified only; CUDA gameplay remains pending.

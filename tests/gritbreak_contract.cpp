@@ -4,12 +4,46 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <fstream>
+#include <sstream>
 
 using namespace gritbreak;
 static void require(bool ok,const char* why) {
     if (!ok) { std::cerr << why << '\n'; std::exit(1); }
 }
 int main() {
+    std::ifstream fixture("examples/gritbreak/relay-yard.arena");
+    require(bool(fixture),"editable fixture missing");
+    const auto author=readArena(fixture);
+    std::ostringstream saved;writeArena(saved,author);
+    std::istringstream reopened(saved.str());
+    const auto custom=authoredArena(author), customReopen=authoredArena(readArena(reopened));
+    require(custom.pos.size()==customReopen.pos.size()&&custom.source==customReopen.source&&custom.phase==customReopen.phase&&custom.groupStart==customReopen.groupStart,"authored arena roundtrip identity");
+    for(size_t i=0;i<custom.pos.size();++i){
+        auto p=custom.pos[i],q=customReopen.pos[i];
+        require(p.x==q.x&&p.y==q.y&&p.z==q.z&&p.w==q.w,"authored positions must roundtrip");
+        require(p.x-p.w>=bayMin.x-.0001f&&p.x+p.w<=bayMax.x+.0001f&&p.y-p.w>=-.001f&&p.y+p.w<=bayMax.y+.0001f&&p.z-p.w>=bayMin.z-.0001f&&p.z+p.w<=bayMax.z+.0001f,"custom original grains outside bay");
+    }
+    require(std::count(custom.source.begin(),custom.source.end(),arcadeStockId)==3400,"exact authored finite stock");
+    require(custom.links.size()==customReopen.links.size(),"custom link count drift");
+    for(size_t i=0;i<custom.links.size();++i){const auto l=custom.links[i],r=customReopen.links[i];
+        require(l.a==r.a&&l.b==r.b&&l.rest==r.rest&&l.material==r.material&&l.weaker==r.weaker,"custom links must roundtrip");
+        require(custom.source[l.a]==custom.source[l.b],"independent authored solids cannot link by proximity");
+    }
+    ArcadeScore customScore;customScore.reset(custom,false);
+    require(customScore.totalBonds[0]>0&&customScore.totalBonds[1]>0&&customScore.totalBonds[2]>0&&customScore.broken==0,"custom contract actual target denominators");
+    auto rejected=[](std::string str){try{std::istringstream in(str);readArena(in);return false;}catch(const std::runtime_error&){return true;}};
+    require(rejected(saved.str()+"solid 0 1 1 65 2 2 2 2 2 2\n"),"post-end records rejected");
+    require(rejected("GRITARENA 2\nseed 73\nend\n"),"unsupported schema rejected");
+    auto overlap=author;overlap.solids[1]=overlap.solids[0];overlap.solids[1].target=1;
+    bool bad=false;try{authoredArena(overlap);}catch(const std::runtime_error&){bad=true;}require(bad,"overlap rejected at direct construction");
+    auto budget=author;budget.stock[0].count=30000;budget.stock[1].count=30000;
+    bad=false;try{authoredArena(budget);}catch(const std::runtime_error&){bad=true;}require(bad,"oversized/overfilled stock rejected");
+    auto moved=author;moved.solids[0].x+=3;
+    const auto changed=authoredArena(moved);
+    require(changed.pos[0].x!=custom.pos[0].x&&changed.source==custom.source,"editing coordinates changes only authored geometry identity");
+    std::cout<<"Custom Relay Yard: "<<custom.pos.size()<<" native grains, "<<custom.links.size()<<" links, deterministic editable round trip; host contract passed\n";
+
     const auto press=pressHall();
     require(press.grips.size()==1&&press.grips[0].center.y==pressTop,"one native press grip");
     unsigned head=0,stock=0;std::array<unsigned,2> coupons{};

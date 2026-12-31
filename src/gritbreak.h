@@ -5,6 +5,7 @@
 #include <array>
 #include <algorithm>
 #include <span>
+#include <iosfwd>
 
 namespace gritbreak {
 inline constexpr uint32_t cargoId = 2;
@@ -78,6 +79,20 @@ Scene siloSpill(bool heldGate=false);
 Scene scrapBank();
 Scene cantileverHall(bool heldTower=false);
 Scene pressHall();
+// A versioned, integer-centimetre authoring format builds ordinary native
+// Scene data, never a render-only proxy. Parsing rejects unsafe inputs.
+struct ArenaSolid {
+    int target, material, support, seam, x,y,z, nx,ny,nz;
+};
+struct ArenaStock { int count,x,y,z,hiX,hiZ; };
+struct ArenaSpec {
+    unsigned seed=7;
+    std::vector<ArenaSolid> solids;
+    std::vector<ArenaStock> stock;
+};
+ArenaSpec readArena(std::istream&);
+void writeArena(std::ostream&,const ArenaSpec&);
+Scene authoredArena(const ArenaSpec&);
 inline constexpr uint32_t pressHeadId=24;
 inline constexpr float pressTop=.76f, pressBottom=.13f, pressRate=.48f;
 inline float pressHeight(float height,float input,float dt){return std::clamp(height+std::clamp(input,-1.f,1.f)*pressRate*dt,pressBottom,pressTop);}
