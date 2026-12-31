@@ -460,26 +460,49 @@ struct Window {
     }
 };
 int workshopWitness(){
-    Window v;const auto before=v.run.level;const auto count=v.run.scene.pos.size();
+    auto same=[](const Scene& a,const Scene& b){
+        if(a.pos.size()!=b.pos.size()||a.source!=b.source||a.phase!=b.phase||a.groupStart!=b.groupStart||a.links.size()!=b.links.size())return false;
+        for(size_t i=0;i<a.pos.size();++i){const auto x=a.pos[i],y=b.pos[i];if(x.x!=y.x||x.y!=y.y||x.z!=y.z||x.w!=y.w)return false;}
+        for(size_t i=0;i<a.links.size();++i){const auto x=a.links[i],y=b.links[i];if(x.a!=y.a||x.b!=y.b||x.rest!=y.rest||x.material!=y.material||x.weaker!=y.weaker)return false;}
+        return true;
+    };
+    Window v;const auto before=v.run.level;const auto original=v.run.scene;
     v.openWorkshop();
     if(!v.workshop||!v.run.paused)return 41;
+    const auto starter=v.workshop->preview;
+    v.workshopKey('Z');v.workshopKey('Y');
+    if(!same(starter,v.workshop->preview)||v.workshop->undoCount()||v.workshop->redoCount())return 51;
     v.workshopKey(VK_DOWN);v.workshopKey(VK_RIGHT);v.workshopKey(VK_RIGHT);v.workshopKey(VK_RIGHT);
-    v.workshopKey(VK_ADD);v.workshopKey('O');v.workshopKey('S');
+    v.workshopKey(VK_ADD);const auto seam=v.workshop->preview;
+    if(same(starter,seam)||seam.pos.size()!=starter.pos.size())return 52;
+    v.workshopKey('O');v.workshopKey('S');
     if(v.savedWorkshop.empty())return 42;
-    const auto expected=v.workshop->preview.pos.size();v.workshopKey(VK_ADD);v.workshopKey('L');
-    if(v.workshop->preview.pos.size()!=expected)return 43;
-    v.workshopKey('Z');if(v.workshop->preview.pos.size()!=expected+100)return 49;
-    v.workshopKey('Y');if(v.workshop->preview.pos.size()!=expected)return 50;
-    Bitmap b(1120,760);renderWorkshop(b,*v.workshop);if(!b.save("workshop-stage.bmp"))return 44;
+    const auto saved=v.workshop->preview;const auto expected=saved.pos.size();
+    if(expected!=starter.pos.size()+100)return 53;
+    v.workshopKey(VK_ADD);const auto larger=v.workshop->preview;v.workshopKey('L');
+    if(!same(v.workshop->preview,saved))return 43;
+    v.workshopKey('Z');if(!same(v.workshop->preview,larger))return 49;
+    Bitmap b(1120,760);renderWorkshop(b,*v.workshop);if(!b.save("workshop-undo.bmp"))return 54;
+    v.workshopKey('Y');if(!same(v.workshop->preview,saved))return 50;
+    renderWorkshop(b,*v.workshop);if(!b.save("workshop-stage.bmp"))return 44;
+    v.workshopKey('Z');v.workshopKey('Z'); // undo reopen and extra stock increment
+    if(!same(v.workshop->preview,saved)||v.workshop->redoCount()!=2)return 55;
+    v.workshopKey(VK_SUBTRACT); // last stock would become empty: rejected
+    if(!same(v.workshop->preview,saved)||v.workshop->redoCount()!=2)return 56;
+    v.workshopKey(VK_DELETE); // valid divergent edit removes last stock
+    if(!same(v.workshop->preview,seam)||v.workshop->redoCount())return 57;
+    v.workshopKey('Y');if(!same(v.workshop->preview,seam))return 58;
+    v.workshopKey('Z');if(!same(v.workshop->preview,saved))return 59;
+    if(!same(v.run.scene,original))return 60;
     v.workshopKey(VK_ESCAPE);
-    if(v.workshop||v.run.level!=before||v.run.scene.pos.size()!=count)return 45;
+    if(v.workshop||v.run.level!=before||!same(v.run.scene,original))return 45;
     v.openWorkshop();v.workshopKey('L');v.workshopKey(VK_RETURN);
-    if(v.workshop||v.run.level!=15||v.run.scene.pos.size()!=expected||!v.run.paused)return 46;
-    v.run.reset();if(v.run.scene.pos.size()!=expected||!v.run.paused||v.run.ticks)return 47;
+    if(v.workshop||v.run.level!=15||!same(v.run.scene,saved)||!v.run.paused)return 46;
+    v.run.reset();if(!same(v.run.scene,saved)||!v.run.paused||v.run.ticks)return 47;
     render(b,v.run,false,false);if(!b.save("workshop-applied.bmp"))return 48;
     std::ofstream receipt("workshop-witness.txt");
-    receipt<<"distinct staged, saved, modified, reopened, discarded and applied grains "<<expected<<" native links "<<v.run.scene.links.size()<<std::endl;
-    return receipt?0:49;
+    receipt<<"empty history, bond-only seam, saved import undo/redo, invalid edit, divergent redo refusal, discard, native apply/reset: exact scene matched; staged grains "<<expected<<" native links "<<v.run.scene.links.size()<<std::endl;
+    return receipt?0:61;
 }
 LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(wnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
