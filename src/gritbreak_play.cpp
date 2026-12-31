@@ -55,6 +55,8 @@ struct Run {
         std::copy(std::begin(scene.mat),std::end(scene.mat),std::begin(params.mat));
         params.dt=frameDt/scene.substeps;
         params.airDrag=level==2?.7f:level==3?.45f:0.f;
+        // Exact seat/dwell and twin-bin contact receivers must not depend on GPU cell-scatter arrival order.
+        params.reproducible=level==1||level==2||level==10;
         params.gripCount=0;
         reset();
     }
