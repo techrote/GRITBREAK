@@ -659,7 +659,9 @@ Scene gritbreak::transferWorks(bool downstream,bool heldCarrier){
     b.s.source.resize(b.s.pos.size(),3);
     // Perimeter-supported breakaway slab with a weaker upstream seam.
     // The same solid lattice has pinned and unpinned grains; no detach script.
-    b.solid({-.04f,.70f,0},57,7,43,1,{},nullptr,
+    // Align the Tripworks carrier and stock nearer the independent receiving tiles.
+    const float feedOffset=downstream?.26f:0.f;
+    b.solid({-.04f+feedOffset,.70f,0},57,7,43,1,{},nullptr,
         [heldCarrier](int x,int,int z)->uint32_t{return heldCarrier||x<8||x>49||z<5||z>37?kFlagPinned:0;},
         [](int x,int,int,int X,int,int)->Builder::Bond{
             return {1,(x<11)!=(X<11)?.75f:1.f};});
@@ -683,7 +685,7 @@ Scene gritbreak::transferWorks(bool downstream,bool heldCarrier){
         b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+1+i);
     }
     b.wholeLayers=false;
-    b.sand(6500,{-.50f,.785f,-.35f},.47f,.35f);
+    b.sand(6500,{-.50f+feedOffset,.785f,-.35f},.47f+feedOffset,.35f);
     b.sand(1000,{.78f,0,-.48f},1.37f,.48f);
     b.s.source.resize(b.s.pos.size(),arcadeStockId);
     b.finishLinks();return std::move(b.s);
