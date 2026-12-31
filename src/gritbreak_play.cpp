@@ -432,6 +432,55 @@ int arcadeWitness(){
     out<<"qualified "<<ok<<std::endl;
     return ok?0:24;
 }
+int arenaWitness(const std::filesystem::path& path){
+    std::ofstream out("arena-witness.txt");
+    if(!out)return 20;
+    try{
+        std::ifstream input(path);
+        if(!input)throw std::runtime_error("Could not open authored arena witness");
+        auto spec=readArena(input);
+        Run r;Bitmap b(1120,760);
+        r.custom=spec;r.selectLevel(15);
+        const auto original=r.scene;
+        const auto expectedStock=static_cast<unsigned>(std::count(original.source.begin(),original.source.end(),arcadeStockId));
+        bool ok=expectedStock>0;
+        struct Metrics{unsigned broken=0,moved=0;};
+        std::array<Metrics,3> arms{};
+        for(unsigned arm=0;arm<arms.size();++arm){
+            r.selectLevel(15);r.selectRig(Rig::HeavyRam);
+            r.arcade.freeSmash=arm!=2;r.reset();
+            ok &= r.paused&&r.ticks==0&&r.scene.source==original.source&&r.scene.links.size()==original.links.size();
+            if(arm==0){render(b,r,false,false);ok &= b.save("arena-start.bmp");}
+            r.paused=false;
+            const unsigned duration=arm==2?900:300;
+            const auto begun=std::chrono::steady_clock::now();
+            for(unsigned t=0;t<duration&&r.playing();++t){
+                const bool drive=arm!=0&&t>=90;
+                const float x=!drive?0.f:arm==1?1.f:t<300?1.f:t<480?-1.f:t<690?1.f:-1.f;
+                const float lift=arm==2&&t>=300&&t<360?1.f:arm==2&&t>=690&&t<750?-1.f:0.f;
+                r.advance(x,0,!drive,lift);
+            }
+            const auto& a=r.arcade;
+            auto& m=arms[arm];m.broken=a.broken;m.moved=std::accumulate(a.movedGrains.begin(),a.movedGrains.end(),0u);
+            out<<"arm "<<arm<<" ticks "<<r.ticks<<" grain "<<r.sample.size()<<" link "<<r.scene.links.size()
+               <<" broken "<<a.broken<<"/"<<a.required<<" per-target "<<a.brokenBonds[0]<<","<<a.brokenBonds[1]<<","<<a.brokenBonds[2]
+               <<" moved "<<m.moved<<" stock "<<a.stock<<" bad "<<r.sim.stats().badParticles<<" state "<<int(a.result)
+               <<" elapsed-ms "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begun).count()<<std::endl;
+            ok &= a.stock==expectedStock&&r.sim.stats().badParticles==0&&r.sample.size()==original.pos.size();
+            ok &= arm==2?a.result==ArcadeResult::Cleared:a.result==ArcadeResult::Active;
+            render(b,r,false,true);ok &= b.save("arena-arm"+std::to_string(arm)+".bmp");
+            r.reset();
+            ok &= r.paused&&r.ticks==0&&r.arcade.broken==0&&r.driver.position.x==start.x;
+        }
+        ok &= arms[1].broken>arms[0].broken+500&&arms[1].moved>arms[0].moved+100&&arms[0].broken<100;
+        r.selectRig(Rig::BroadRoller);
+        ok &= r.rig==Rig::BroadRoller&&r.driver.rig==Rig::BroadRoller&&r.paused&&r.arcade.broken==0;
+        r.selectLevel(1);ok &= !r.arcadeMode()&&r.driver.cargoCount==925;
+        r.selectLevel(15);ok &= r.paused&&r.rig==Rig::HeavyRam&&r.scene.source==original.source;
+        out<<"qualified "<<ok<<std::endl;
+        return ok?0:26;
+    }catch(const std::exception& e){out<<"error "<<e.what()<<std::endl;return 26;}
+}
 int rosterWitness(){
     Run r;Bitmap b(1120,760);std::ofstream out("roster-witness.txt");if(!out)return 20;
     struct Result{unsigned broken=0,moved=0,stockMoved=0,upper=0,peak=0;};
@@ -919,6 +968,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--catch-settle-diagnostic")return catchSettleDiagnostic();
     if(std::wstring(args)==L"--tail-witness")return tailWitness();
     if(std::wstring(args)==L"--lift-witness")return liftWitness();
+    if(std::wstring(args).rfind(L"--arena-witness ",0)==0){
+        auto path=std::wstring(args).substr(16);
+        if(path.size()>=2&&path.front()==L'"'&&path.back()==L'"')path=path.substr(1,path.size()-2);
+        return arenaWitness(std::filesystem::path(path));
+    }
     Window v;
     std::wstring command(args);
     if(command.rfind(L"--arena ",0)==0){
