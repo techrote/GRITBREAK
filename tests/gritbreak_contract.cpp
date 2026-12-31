@@ -58,6 +58,48 @@ int main() {
     require(workshop.remove()&&workshop.preview.pos.size()==initialCount,"removing solid is reversible");
     workshop.row=1;workshop.field=4;
     require(!workshop.change(-100)&&workshop.draft.solids[0].x==staged.solids[0].x,"obstructed spawn edit is transactional");
+    // History rebuilds exact real Scene data, rather than restoring just label/count.
+    auto identicalScene=[](const Scene& a,const Scene& b){
+        if(a.pos.size()!=b.pos.size()||a.source!=b.source||a.phase!=b.phase||
+            a.groupStart!=b.groupStart||a.links.size()!=b.links.size())return false;
+        for(size_t n=0;n<a.pos.size();++n){const auto x=a.pos[n],y=b.pos[n];
+            if(x.x!=y.x||x.y!=y.y||x.z!=y.z||x.w!=y.w)return false;}
+        for(size_t n=0;n<a.links.size();++n){const auto x=a.links[n],y=b.links[n];
+            if(x.a!=y.a||x.b!=y.b||x.rest!=y.rest||x.material!=y.material||x.weaker!=y.weaker)return false;}
+        return true;
+    };
+    ArenaWorkshop history(workshopStarter());
+    require(!history.undo()&&!history.redo()&&identicalScene(history.preview,custom),"empty history no change");
+    history.row=1;history.field=3;
+    require(history.change(5)&&history.undoCount()==1&&history.redoCount()==0,"history seam edit recorded");
+    auto modified=history.preview;
+    require(!identicalScene(modified,custom),"seam change is actual native bond difference");
+    require(history.add(true)&&history.undoCount()==2,"history insertion recorded");
+    const auto added=history.preview;
+    require(history.undo()&&history.row==1&&history.field==3&&identicalScene(history.preview,modified),"undo stock insertion restores seam and selection exactly");
+    require(history.undo()&&identicalScene(history.preview,custom)&&history.redoCount()==2,"undo seam restores exact original native scene");
+    require(!history.change(1000)&&history.redoCount()==2&&history.undoCount()==0,"invalid edit preserves both histories");
+    require(history.change(0)&&history.redoCount()==2&&history.undoCount()==0,"no-op edit preserves redo");
+    require(history.redo()&&identicalScene(history.preview,modified)&&history.redoCount()==1,"redo seam exact");
+    require(history.redo()&&identicalScene(history.preview,added)&&history.row==history.rows()-1,"redo insertion exact including selection");
+    require(history.remove()&&identicalScene(history.preview,modified),"remove returns to prior real geometry");
+    require(history.undo()&&identicalScene(history.preview,added),"undo removal restores unique finite stock");
+    require(history.redo()&&identicalScene(history.preview,modified),"redo removal restores old native scene");
+    const auto beforeInvalid=history.undoCount();
+    std::istringstream badHistory("GRITARENA 2\nseed 1\nend\n");
+    require(!history.import(badHistory)&&history.undoCount()==beforeInvalid&&identicalScene(history.preview,modified),"invalid import does not change history");
+    std::istringstream goodHistory(saved.str());
+    require(history.import(goodHistory)&&identicalScene(history.preview,custom),"valid import becomes staged edit");
+    require(history.undo()&&identicalScene(history.preview,modified),"undo import restores previous geometry");
+    require(history.redo()&&identicalScene(history.preview,custom),"redo import restores loaded geometry");
+    require(history.undo(),"return to seam-edited state before divergent edit");
+    history.row=1;history.field=3;
+    require(history.change(1)&&history.redoCount()==0&&!history.redo(),"new successful divergent edit clears redo only");
+    history.row=0;history.field=0;
+    for(size_t n=0;n<ArenaWorkshop::historyLimit+2;n++)require(history.change(1),"bounded history seed edit");
+    require(history.undoCount()==ArenaWorkshop::historyLimit,"bounded history no unlimited snapshots");
+    for(size_t n=0;n<ArenaWorkshop::historyLimit;n++)require(history.undo(),"retained history reverses");
+    require(!history.undo()&&history.redoCount()==ArenaWorkshop::historyLimit,"oldest evicted entry cannot be undone");
     auto rejected=[](std::string str){try{std::istringstream in(str);readArena(in);return false;}catch(const std::runtime_error&){return true;}};
     require(rejected(saved.str()+"solid 0 1 1 65 2 2 2 2 2 2\n"),"post-end records rejected");
     require(rejected("GRITARENA 2\nseed 73\nend\n"),"unsupported schema rejected");

@@ -58,7 +58,7 @@ Operate a separate wide hydraulic platen rather than another rolling sphere. Q l
 
 
 ### Editable arcade layouts (draft)
-Copy and edit [Relay Yard](examples/gritbreak/relay-yard.arena), then launch the standalone evaluator with `--arena "path.arena"`. See [the versioned format and controls](docs/GRITBREAK-BUILD.md#custom-native-arenas-draft). Relay Yard has now passed the real CUDA idle/drive/timed-contract witness three times. Other edited layouts still need individual native validation; the file format is not an interactive editor.
+Copy and edit [Relay Yard](examples/gritbreak/relay-yard.arena), then launch the standalone evaluator with `--arena "path.arena"`. See [the versioned format and controls](docs/GRITBREAK-BUILD.md#custom-native-arenas-draft). Relay Yard has now passed the real CUDA idle/drive/timed-contract witness three times. Other edited layouts still need individual native validation. Press T for the transactional in-game Arena Workshop, with actual native starting-particle previews and Z/Y undo/redo of staged edits. Enter applies the validated geometry as a paused custom arena; Esc discards without changing the prior run. Undo/redo is session-local and bounded to 32 descriptors.
 
 ### Optional destruction chains (draft)
 

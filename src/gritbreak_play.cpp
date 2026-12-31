@@ -340,6 +340,7 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a){
     b.clear(RGB(14,19,23));
     b.text(18,12,L"ARENA WORKSHOP",gold,25,FW_BOLD);
     b.text(18,44,L"Staged geometry / native particles",muted);
+    b.text(left,38,L"Z undo "+std::to_wstring(a.undoCount())+L"   Y redo "+std::to_wstring(a.redoCount()),gold,14);
     auto ws=[](const std::string& str){return std::wstring(str.begin(),str.end());};
     b.text(18,78,L"Object "+std::to_wstring(a.row+1)+L" / "+std::to_wstring(a.rows()),ink,18,FW_BOLD);
     b.text(18,104,a.row==0?L"World seed":a.isSolid()?L"Solid / target "+std::to_wstring(a.draft.solids[a.row-1].target):L"Finite loose stock",gold);
@@ -414,6 +415,8 @@ struct Window {
         if(k==VK_ADD||k==VK_OEM_PLUS)a.change(delta);
         if(k==VK_SUBTRACT||k==VK_OEM_MINUS)a.change(-delta);
         if(k==VK_DELETE)a.remove();
+        if(k=='Z')a.undo();
+        if(k=='Y')a.redo();
         if(k=='I')a.add(false);
         if(k=='O')a.add(true);
         if(k=='S'){
@@ -465,6 +468,8 @@ int workshopWitness(){
     if(v.savedWorkshop.empty())return 42;
     const auto expected=v.workshop->preview.pos.size();v.workshopKey(VK_ADD);v.workshopKey('L');
     if(v.workshop->preview.pos.size()!=expected)return 43;
+    v.workshopKey('Z');if(v.workshop->preview.pos.size()!=expected+100)return 49;
+    v.workshopKey('Y');if(v.workshop->preview.pos.size()!=expected)return 50;
     Bitmap b(1120,760);renderWorkshop(b,*v.workshop);if(!b.save("workshop-stage.bmp"))return 44;
     v.workshopKey(VK_ESCAPE);
     if(v.workshop||v.run.level!=before||v.run.scene.pos.size()!=count)return 45;

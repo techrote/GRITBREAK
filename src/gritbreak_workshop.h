@@ -1,6 +1,7 @@
 // GPL-3.0-only. Transactional arena authoring shared by Windows and CPU checks.
 #pragma once
 #include "gritbreak.h"
+#include <deque>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -17,6 +18,30 @@ struct ArenaWorkshop {
     Scene preview;
     size_t row=0, field=0;
     std::string status="Staged only";
+    // History owns only authored descriptors and selection; native Scene is rebuilt.
+    static constexpr size_t historyLimit=32;
+    struct Checkpoint { ArenaSpec draft; size_t row,field; };
+    std::deque<Checkpoint> undoHistory,redoHistory;
+    size_t undoCount()const{return undoHistory.size();}
+    size_t redoCount()const{return redoHistory.size();}
+    void remember(std::deque<Checkpoint>& stack){
+        stack.push_back({draft,row,field});
+        if(stack.size()>historyLimit)stack.pop_front();
+    }
+    bool restore(std::deque<Checkpoint>& from,std::deque<Checkpoint>& to,const char* label){
+        if(from.empty()){status="No staged history in this direction";return false;}
+        try{
+            const auto& cp=from.back();
+            auto next=cp.draft;auto built=authoredArena(next);
+            const auto nextRow=cp.row,nextField=cp.field;
+            remember(to);
+            draft=std::move(next);preview=std::move(built);
+            row=std::min(nextRow,rows()-1);field=std::min(nextField,fields()-1);
+            from.pop_back();status=label;return true;
+        }catch(const std::runtime_error& e){status=e.what();return false;}
+    }
+    bool undo(){return restore(undoHistory,redoHistory,"Undid staged edit");}
+    bool redo(){return restore(redoHistory,undoHistory,"Redid staged edit");}
     explicit ArenaWorkshop(ArenaSpec a):draft(std::move(a)),preview(authoredArena(draft)){}
     size_t rows()const{return 1+draft.solids.size()+draft.stock.size();}
     bool isSolid()const{return row>0&&row<=draft.solids.size();}
@@ -41,7 +66,12 @@ struct ArenaWorkshop {
         auto o=draft.stock[row-1-draft.solids.size()];return stockField(o,f);
     }
     bool replace(ArenaSpec candidate){
-        try{auto built=authoredArena(candidate);draft=std::move(candidate);preview=std::move(built);
+        try{
+            std::ostringstream a,b;writeArena(a,draft);writeArena(b,candidate);
+            if(a.str()==b.str()){status="Already staged";return true;}
+            auto built=authoredArena(candidate);
+            remember(undoHistory);redoHistory.clear();
+            draft=std::move(candidate);preview=std::move(built);
             row=std::min(row,rows()-1);field=std::min(field,fields()-1);status="Valid staged geometry";return true;}
         catch(const std::runtime_error& e){status=e.what();return false;}
     }
