@@ -63,3 +63,6 @@ Copy and edit [Relay Yard](examples/gritbreak/relay-yard.arena), then launch the
 ### Optional destruction chains (draft)
 
 Arcade arenas now reward distinct target groups whose eligible bond damage reaches 10% within 3 simulated seconds of one another. Chains earn up to 150 run-local bonus points on top of the unchanged destruction contract conditions; free-smash previews chain lengths for practice but earns no contract bonus. The HUD shows the live/best chain. CPU score semantics qualified; Windows/CUDA gameplay and display at this head remain open.
+
+### Silo Spill — optional recovery badge (draft)
+In **B / Silo Spill**, breach the retaining gate, move original stock onto the gold apron, and let it settle. The **HELD** counter measures slow original stock that stays in the apron for at least half a simulated second after 10% of the eligible gate bonds are broken. Reach 100 held grains simultaneously to earn a run-local salvage badge and green apron. More stock can leave afterwards; no stock is consumed, respawned, or credited twice. This is optional in both free-smash and timed contracts: the original demolition win conditions are unchanged. CPU observer/negative controls passed; actual playable badge attainment and GDI display remain to be qualified on Windows/CUDA.

@@ -115,9 +115,11 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
     else if (elapsed >= deadline) result=Result::Expired;
 }
 
-void ArcadeScore::reset(const Scene& scene,bool free) {
+void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery) {
     *this=ArcadeScore{};
     freeSmash=free;
+    siloRecoveryEnabled=siloRecovery;
+    if(siloRecoveryEnabled)siloRecoverySince.assign(scene.pos.size(),-1.f);
     for(size_t i=0;i<scene.source.size();++i){
         const auto tag=scene.source[i];
         if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+arcadeTargetCount&&
@@ -185,6 +187,31 @@ void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sam
         ++chainLength;
         lastChainTime=elapsed;
         bestChain=std::max(bestChain,chainLength);
+    }
+    // Recovery is optional and specific to the original Silo's actual apron.
+    // Only validated native original stock, observed below the gate and slow
+    // continuously, can qualify. The original seed starts behind/above it.
+    if(siloRecoveryEnabled){
+        const bool gateOpen=totalBonds[0]&&damaged[0]>=chainThreshold(totalBonds[0]);
+        const bool gap=elapsed-lastObservation>siloRecoveryMaxGap+1e-5f;
+        siloRecovered=0;
+        for(const auto& g:sample){
+            auto& since=siloRecoverySince[g.id-1];
+            const auto& initial=scene.pos[g.id-1];
+            const bool originallyOutside=initial.x<=-.10f||initial.y>=.21f;
+            const bool withinBay=g.position.x<=scene.boxMax.x&&g.position.y>=scene.boxMin.y&&
+                g.position.z>=scene.boxMin.z&&g.position.z<=scene.boxMax.z;
+            const bool settled=gateOpen&&originallyOutside&&withinBay&&inSiloApron(g)&&
+                !(scene.phase[g.id-1]&kFlagPinned)&&
+                std::hypot(g.velocity.x,g.velocity.y,g.velocity.z)<=siloRecoverySpeed;
+            if(!settled)since=-1.f;
+            else {
+                if(since<0||gap)since=elapsed;
+                siloRecovered+=elapsed-since+1e-5f>=siloRecoveryDwell;
+            }
+        }
+        siloBestRecovered=std::max(siloBestRecovered,siloRecovered);
+        siloRecoveryCleared|=siloRecovered>=siloRecoveryGoal;
     }
     lastObservation=elapsed;
     movedGrains=moved;brokenBonds=damaged;broken=count;moving=active;stock=loose;

@@ -283,6 +283,79 @@ int main() {
     ArcadeScore siloScore;siloScore.reset(silo,true);
     require(siloScore.totalBonds[0]>8000&&siloScore.totalBonds[1]>1000&&siloScore.totalBonds[2]>1000,"gate and apron tiles real independent targets");
     require(inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{-.2f,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.30f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeTargetFirst}),"only actual low released bulk counted in apron");
+    // Actual Silo stock/retainer seed, constructed observer snapshots. No GPU
+    // trajectory or reachability claim: the native witness remains independent.
+    std::vector<ParticleSample> siloSamples;
+    std::vector<size_t> salvageIds;
+    for(size_t i=0;i<silo.pos.size();++i){
+        const auto& q=silo.pos[i];
+        siloSamples.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,0,silo.source[i]});
+        if(silo.source[i]==arcadeStockId&&salvageIds.size()<siloRecoveryGoal*2)salvageIds.push_back(i);
+    }
+    require(salvageIds.size()==siloRecoveryGoal*2,"enough actual silo identities for disjoint recovery cohorts");
+    auto siloBits=std::vector<uint32_t>((silo.links.size()+31)/32);
+    auto qualifyGate=[&]{
+        unsigned n=0;
+        for(size_t i=0;i<silo.links.size()&&n<chainThreshold(siloScore.totalBonds[0]);++i){
+            auto l=silo.links[i];
+            if(silo.source[l.a]==arcadeTargetFirst&&silo.source[l.b]==arcadeTargetFirst&&
+                silo.mat[l.material].linkBreak>0&&!((silo.phase[l.a]&kFlagPinned)&&(silo.phase[l.b]&kFlagPinned))){
+                siloBits[i/32]|=1u<<(i%32);++n;
+            }
+        }
+        require(n==chainThreshold(siloScore.totalBonds[0]),"recovery gate opens only with real eligible fracture bitmap");
+    };
+    auto moveSalvage=[&](unsigned offset,unsigned count,float speed){
+        for(unsigned k=0;k<count;++k){
+            auto i=salvageIds[offset+k];auto& g=siloSamples[i];
+            g.position={.60f,.04f,-.30f+.01f*float(k%60)};
+            g.velocity={speed,0,0};
+        }
+    };
+    auto restoreSalvage=[&]{
+        for(auto i:salvageIds){const auto& q=silo.pos[i];siloSamples[i].position={q.x,q.y,q.z};siloSamples[i].velocity={};}
+    };
+    siloScore.reset(silo,true,true);
+    for(unsigned k=1;k<=7;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==0&&!siloScore.siloRecoveryCleared,"untouched silo cannot earn salvage");
+    moveSalvage(0,siloRecoveryGoal,0);
+    for(unsigned k=8;k<=15;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==0&&!siloScore.siloRecoveryCleared,"stock in apron alone without gate damage cannot credit");
+    qualifyGate();
+    moveSalvage(0,siloRecoveryGoal,.5f);
+    for(unsigned k=16;k<=23;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==0&&!siloScore.siloRecoveryCleared,"fast stock in apron does not count as held");
+    moveSalvage(0,siloRecoveryGoal,0);
+    for(unsigned k=24;k<=27;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    siloScore.observe(silo,siloSamples,siloBits,2.7f);
+    require(siloScore.siloRecovered==0,"short dwell and repeated time cannot credit");
+    restoreSalvage();moveSalvage(siloRecoveryGoal,siloRecoveryGoal,0);
+    for(unsigned k=28;k<=31;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==0,"different cohort cannot inherit dwell");
+    siloScore.observe(silo,siloSamples,siloBits,4.f);
+    require(siloScore.siloRecovered==0,"unobserved gap cannot substitute for continuous dwell");
+    for(unsigned k=41;k<=45;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==siloRecoveryGoal&&siloScore.siloRecoveryCleared&&
+        siloScore.siloBestRecovered==siloRecoveryGoal&&siloScore.result==ArcadeResult::Active&&
+        siloScore.chainBonus==0,"genuine stock IDs with sufficient observed dwell earn optional unranked badge");
+    restoreSalvage();siloScore.observe(silo,siloSamples,siloBits,4.6f);
+    require(siloScore.siloRecovered==0&&siloScore.siloBestRecovered==siloRecoveryGoal&&siloScore.siloRecoveryCleared,
+        "actual occupancy drops; one earned badge remains run-local");
+    siloScore.reset(silo,false,true);
+    require(siloScore.siloRecovered==0&&siloScore.siloBestRecovered==0&&!siloScore.siloRecoveryCleared,"reset clears optional badge");
+    moveSalvage(0,siloRecoveryGoal-1,0);
+    for(unsigned k=1;k<=7;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==siloRecoveryGoal-1&&!siloScore.siloRecoveryCleared&&siloScore.result==ArcadeResult::Active,
+        "partial salvage remains separate from destruction win in timed mode");
+    auto wrongSilo=siloSamples;wrongSilo[salvageIds[siloRecoveryGoal-1]]=wrongSilo[salvageIds[0]];
+    siloScore.observe(silo,wrongSilo,siloBits,.8f);
+    require(siloScore.result==ArcadeResult::Invalid&&!siloScore.siloRecoveryCleared,"duplicate original identity cannot produce badge");
+    siloScore.reset(silo,true);
+    moveSalvage(0,siloRecoveryGoal,0);
+    for(unsigned k=1;k<=7;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(!siloScore.siloRecoveryEnabled&&!siloScore.siloRecoveryCleared&&siloScore.siloRecoverySince.empty(),
+        "other modes have no extra recovery state");
+    std::cout<<"Silo recovery badge: 12 identity, gate, dwell, mode, negative and reset checks passed\n";
     const auto bank=scrapBank(), bankAgain=scrapBank();
     require(bank.source==bankAgain.source&&bank.pos.size()==bankAgain.pos.size()&&bank.links.size()==bankAgain.links.size(),"Scrap Bank repeatable finite scene");
     require(std::count(bank.source.begin(),bank.source.end(),arcadeStockId)==8000,"Scrap Bank stock");

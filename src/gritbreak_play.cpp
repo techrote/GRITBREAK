@@ -87,7 +87,7 @@ struct Run {
         if(net)driver.position=catchStart;
         if(level==3)driver.position=tailStart;
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
-        if(arcadeMode())arcade.reset(scene,arcade.freeSmash);
+        if(arcadeMode())arcade.reset(scene,arcade.freeSmash,level==11);
         platen=pressTop;params.gripCount=0;params.ball=false;
         ticks=0; apronStock=0;stockLoad=0; paused=true; read(0);
     }
@@ -219,7 +219,11 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         b.line(p(x,0,lo.z),p(hi.x,0,lo.z+.075f*(i+1)),RGB(44,108,93),2);
     }
     }
-    if(r.level==11)quad(-.10f,bayMin.z,bayMax.x,bayMax.z,RGB(57,52,35),RGB(155,121,62));
+    if(r.level==11){
+        const bool earned=r.arcade.siloRecoveryCleared;
+        quad(-.10f,bayMin.z,bayMax.x,bayMax.z,earned?RGB(32,72,56):RGB(57,52,35),
+            earned?RGB(101,230,174):RGB(155,121,62));
+    }
     if(!r.driver.tailings)b.line(p(-1.24f,0,0),p(-.16f,0,0),RGB(120,133,136),2);
     // Lift footprint identifies the horizontal position.
     const auto footprint=p(r.driver.position.x,0,r.driver.position.z);
@@ -285,6 +289,8 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         std::wstring status=met?L"DESTRUCTION CONTRACT CLEARED":state==ArcadeResult::Expired?L"TIME UP / PARTIAL SCORE":
             state==ArcadeResult::Invalid?L"INVALID SIMULATION / RESET":r.paused?L"ARCADE READY / PAUSED":
             ar.freeSmash?L"FREE SMASH / UNRANKED":r.level==15?L"DAMAGE AUTHORED TARGET GROUPS":r.level==14?L"CRUSH BOTH TEST BEAMS":r.level==13?L"DEMOLISH TOWER AND TRAYS":r.level==11?L"DEMOLISH GATE AND APRON":(r.level==8||r.level==9||r.level==10||r.level==11)?L"DEMOLISH CARRIER AND RECEIVERS":L"DEMOLISH THREE WALLS";
+        if(r.level==11&&ar.siloRecoveryCleared&&!failed&&!r.paused)
+            status=met?L"CONTRACT + SALVAGE CLEARED":ar.freeSmash?L"FREE SMASH / SALVAGE SECURED":L"SALVAGE SECURED / DEMOLISH";
         b.text(20,y+8,status,met?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
         const int bx=std::max(w-300,20);
         b.fill(20,y+39,bx-38,7,RGB(48,62,64));
@@ -296,7 +302,10 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
             (r.level==14?L"  /  Other ":r.level==13?L"  /  Lower tray ":r.level==11?L"  /  Apron B ":r.level==10?L"  /  Tiles ":r.level==9?L"  /  Trip tiles ":L"  /  3 ")+std::to_wstring(ar.brokenBonds[2])+L"     "+(ar.freeSmash?L"Explore":L"Hit 2+ targets; move 100 grains"),RGB(135,172,175),14);
         b.text(bx,y+12,std::wstring(r.level==14?L"PLATEN  ":r.rig==Rig::BroadRoller?L"BROAD ROLLER  ":r.rig==Rig::HighStriker?L"HIGH STRIKER  ":L"HEAVY RAM  ")+(r.level==14?decimal(r.platen*100)+L" cm":decimal(std::hypot(r.driver.velocity.x,r.driver.velocity.z))+L" m/s"),RGB(156,218,221),14,FW_BOLD);
         b.text(bx,y+36,((r.level==9||r.level==10||r.level==11)?L"LIFT "+decimal((r.driver.position.y-profile(r.rig).radius)*100)+L"cm  /  MOVING ":L"MOVING >0.15 m/s   ")+std::to_wstring(ar.moving),RGB(205,221,221),14);
-        b.text(bx,y+58,r.level==12?L"STOCK LOAD  "+std::to_wstring(int(r.stockLoad*100))+L"%":r.level==11?L"APRON STOCK  "+std::to_wstring(r.apronStock):L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
+        if(r.level==11){
+            b.text(bx,y+58,L"APRON "+std::to_wstring(r.apronStock)+L" / HELD "+std::to_wstring(ar.siloRecovered)+L"/"+std::to_wstring(siloRecoveryGoal),
+                ar.siloRecoveryCleared?RGB(101,230,174):RGB(205,221,221),14);
+        } else b.text(bx,y+58,r.level==12?L"STOCK LOAD  "+std::to_wstring(int(r.stockLoad*100))+L"%":L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
         const auto chainText=ar.freeSmash?L"PRACTICE x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain):
             L"CHAIN x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain)+L" +"+std::to_wstring(ar.chainBonus);
         b.text(bx,y+78,L"GRAINS "+std::to_wstring(r.sample.size())+L"  /  "+chainText,
@@ -771,9 +780,15 @@ int siloWitness(){
         exitGate[arm]=r.arcade.brokenBonds[0];spillPeak[arm]=apronPeak;firstGate[arm]=first;firstBulk[arm]=firstSpill;endX=r.driver.position.x;
         auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
         out<<"arm "<<arm<<" grains "<<r.sample.size()<<" link "<<r.scene.links.size()<<" break "<<r.arcade.brokenBonds[0]<<","<<r.arcade.brokenBonds[1]<<","<<r.arcade.brokenBonds[2]<<" first "<<first<<" spill "<<firstSpill<<" apron "<<apronPeak<<" front "<<frontPeak<<" peak "<<peak<<" endX "<<endX<<" bad "<<r.sim.stats().badParticles<<" stock "<<r.arcade.stock<<" wall_ms "<<elapsed/r.ticks<<std::endl;
+        out<<"optional-recovery current "<<r.arcade.siloRecovered<<" best "<<r.arcade.siloBestRecovered
+           <<" badge "<<r.arcade.siloRecoveryCleared<<std::endl;
+        ok &= r.arcade.siloRecovered<=r.apronStock&&r.arcade.siloBestRecovered<=22000
+            &&r.arcade.siloRecoveryCleared==(r.arcade.siloBestRecovered>=siloRecoveryGoal);
+        if(arm!=1)ok &= !r.arcade.siloRecoveryCleared&&r.arcade.siloBestRecovered==0;
         ok &= r.arcade.stock==22000&&r.sim.stats().badParticles==0&&r.playing();
         render(b,r,false,false);ok &= b.save("silo-arm"+std::to_string(arm)+".bmp");
-        r.reset();ok &= r.paused&&r.ticks==0&&r.arcade.broken==0&&r.apronStock==0;
+        r.reset();ok &= r.paused&&r.ticks==0&&r.arcade.broken==0&&r.apronStock==0
+            &&r.arcade.siloRecovered==0&&r.arcade.siloBestRecovered==0&&!r.arcade.siloRecoveryCleared;
     }
     ok &= exitGate[0]==0&&exitGate[1]>1000&&exitGate[2]==0&&spillPeak[0]==0&&spillPeak[1]>=150&&spillPeak[2]<spillPeak[1]/4&&firstBulk[1]>firstGate[1]&&firstGate[1]>0; out<<"valid "<<ok<<std::endl; return ok?0:26;
 }

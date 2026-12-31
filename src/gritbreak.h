@@ -65,6 +65,9 @@ inline constexpr unsigned arcadeTargetPercent=24;
 // within 3 simulated seconds of the preceding qualification. No causal claim.
 inline constexpr float arcadeChainWindow=3.f;
 inline constexpr unsigned arcadeChainUnit=50;
+// Silo Spill optional recovery badge; not a destruction score or required win.
+inline constexpr unsigned siloRecoveryGoal=100;
+inline constexpr float siloRecoveryDwell=.5f, siloRecoverySpeed=.15f, siloRecoveryMaxGap=.20f;
 inline constexpr unsigned chainThreshold(unsigned bonds){return bonds/10u+(bonds%10u!=0);}
 enum class ArcadeResult { Active, Cleared, Expired, Invalid };
 struct ArcadeScore {
@@ -75,8 +78,12 @@ struct ArcadeScore {
     unsigned chainGroups=0, chainLength=0, bestChain=0, chainBonus=0;
     float lastChainTime=0.f,lastObservation=0.f;
     bool freeSmash=false;
+    bool siloRecoveryEnabled=false, siloRecoveryCleared=false;
+    unsigned siloRecovered=0, siloBestRecovered=0;
+    // Per original particle identity: time of first contiguous qualifying sample (-1 = absent).
+    std::vector<float> siloRecoverySince;
     ArcadeResult result=ArcadeResult::Active;
-    void reset(const Scene&,bool free);
+    void reset(const Scene&,bool free,bool siloRecovery=false);
     // The native bit vector is indexed exactly as Scene::links (not spatial order).
     // One link/identity is counted at most once, regardless of repeated observations.
     void observe(const Scene&,std::span<const ParticleSample>,std::span<const uint32_t>,float elapsed);
