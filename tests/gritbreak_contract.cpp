@@ -173,6 +173,19 @@ int main() {
     }
     ArcadeScore binsScore;binsScore.reset(bins,true);
     require(binsScore.totalBonds[0]>50000&&binsScore.totalBonds[1]>50000&&binsScore.totalBonds[2]>1000,"twin bins independent target groups");
+    const auto silo=siloSpill(), siloHeld=siloSpill(true);
+    require(silo.pos.size()>45000&&silo.pos.size()==siloHeld.pos.size()&&silo.source==siloHeld.source&&silo.links.size()==siloHeld.links.size(),"Silo Spill matched dense native seeds");
+    require(std::count(silo.source.begin(),silo.source.end(),arcadeStockId)==22000,"finite silo stock");
+    for(size_t i=0;i<silo.pos.size();++i){
+        const auto& a=silo.pos[i];const auto& b=siloHeld.pos[i];
+        require(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w,"held gate preserves geometry");
+        require(siloHeld.phase[i]==(silo.source[i]==arcadeTargetFirst?(silo.phase[i]|kFlagPinned):silo.phase[i]),"only retainer pins differ");
+        require(a.x-a.w>=bayMin.x-.002f&&a.x+a.w<=bayMax.x+.002f&&a.y-a.w>=-.002f&&a.y+a.w<=bayMax.y+.002f&&a.z-a.w>=bayMin.z-.002f&&a.z+a.w<=bayMax.z+.002f,"silo stays within arena");
+        if(silo.source[i]==arcadeStockId)require(a.x<-.20f&&a.y>.28f,"stock starts behind raised gate");
+    }
+    ArcadeScore siloScore;siloScore.reset(silo,true);
+    require(siloScore.totalBonds[0]>8000&&siloScore.totalBonds[1]>1000&&siloScore.totalBonds[2]>1000,"gate and apron tiles real independent targets");
+    require(inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{-.2f,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.30f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeTargetFirst}),"only actual low released bulk counted in apron");
     const auto yard=arcadeYard(), yardRepeat=arcadeYard();
     require(yard.pos.size()>30000 && yard.pos.size()<50000 &&
             yard.pos.size()==yard.source.size() && yard.pos.size()==yard.phase.size() &&

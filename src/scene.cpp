@@ -722,3 +722,39 @@ Scene gritbreak::twinBins(bool heldSecond){
     b.s.source.resize(b.s.pos.size(),arcadeStockId);
     b.finishLinks();return std::move(b.s);
 }
+
+ // Silo Spill: gravity-fed bulk release through a destructible vertical gate.
+ // The receiver lane is below the raised bin. Only actual contact changes it.
+Scene gritbreak::siloSpill(bool heldGate){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value(); b.s.matName[0]="Bulk sand";
+    b.s.mat[0].color[0]=.72f;b.s.mat[0].color[1]=.48f;b.s.mat[0].color[2]=.22f;
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Retainer";
+    b.s.mat[1].linkBreak=.023f;
+    b.s.mat[2]=presetByKey(4)->value();b.s.matName[2]="Apron tiles";
+    b.s.mat[2].linkBreak=.023f;b.s.mat[2].color[0]=.38f;b.s.mat[2].color[1]=.65f;b.s.mat[2].color[2]=.52f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Silo frame";
+    b.s.mat[3].color[0]=.20f;b.s.mat[3].color[1]=.33f;b.s.mat[3].color[2]=.40f;
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    // Raised floor, rear wall and side walls physically contain the bulk.
+    b.solid({-.74f,.24f,0},52,3,42,3,{},nullptr,pin);
+    b.solid({-.86f,.53f,0},3,28,44,3,{},nullptr,pin);
+    for(float z:{-.43f,.43f})b.solid({-.74f,.53f,z},52,28,3,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Lower edge and outer jambs remain anchored; the inner panel fractures.
+    b.solid({-.205f,.54f,0},3,27,40,1,{},nullptr,
+        [heldGate](int,int y,int z)->uint32_t{return heldGate||y<2||z<2||z>37?kFlagPinned:0;},
+        [](int,int y,int z,int,int Y,int Z)->Builder::Bond{
+            return {1,(y/5!=Y/5||z/8!=Z/8)?.55f:1.f};});
+    b.s.source.resize(b.s.pos.size(),arcadeTargetFirst);
+    for(float x:{.03f,.29f}){
+        b.solid({x,.12f,0},11,3,32,2,{},nullptr,
+            [](int x,int,int)->uint32_t{return x==0||x==10?kFlagPinned:0;},
+            [](int x,int,int,int X,int,int)->Builder::Bond{return {2,(x<5)!=(X<5)?.55f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+(x<.1f?1:2));
+    }
+    b.wholeLayers=false;
+    b.sand(22000,{-.81f,.28f,-.37f},-.245f,.37f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}

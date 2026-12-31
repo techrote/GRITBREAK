@@ -1,6 +1,6 @@
 # GRITBREAK — The Arcade Mega-Destruction Epic
 
-**Active roadmap, owner decisions 30 Dec 2026.** Tracking [#2](https://github.com/techrote/GRITBREAK/issues/2); cumulative implementation [draft PR #1](https://github.com/techrote/GRITBREAK/pull/1). Stage A native Arcade Yard and first three selectable contact rigs delivered; broader interaction roster/arenas remain to be implemented and qualified.
+**Active roadmap, owner decisions 30 Dec 2026.** Tracking [#2](https://github.com/techrote/GRITBREAK/issues/2); earlier cumulative implementation [draft PR #1](https://github.com/techrote/GRITBREAK/pull/1), followed by the separately reserved Silo Spill successor (Schedumerger pilot). Stage A native Arcade Yard and first three selectable contact rigs delivered; broader interaction roster/arenas remain to be implemented and qualified.
 
 ## 1. North star
 
@@ -60,6 +60,8 @@ Build concrete, differently useful machines gradually, preserving the functionin
 ### D. Larger, distinct authored arenas
 
 **23:08 checkpoint:** Twin Bins (0) adds two independent elevated carriers and 13,000 finite loose grains on one 51,906-grain start. Actual matched stop/continue inputs separate first-only and dual carrier release; the second-carrier-held comparison retains its load. Lower tiles suffer additional native fractures, but a separate second-load-to-tile impulse is not established. Begin distinct Silo Spill / Tower Trip geometry next rather than repeating transfer layouts.
+
+**00:08 checkpoint:** Silo Spill (B) adds a genuinely different horizontal retaining-wall breach and stock-transfer measurement, 46,336 native grains, 172,279 links and 22,000 finite loose stock. Actual matched native roller contact breaks the gate and puts 268 stock grains in the lower apron after fracture; idle and held-gate controls both have zero apron stock. This is a local visible spill, not a complete flood, proof of obstructed machine motion, or proof that stock drove the separate tile fractures. Next develop Tower Trip/support collapse or a stock obstruction/reactive machine interaction, and broaden actual machine profiles and arena quality; Stage D–F remain open.
 Design stand-alone scenes using reusable descriptors and real contact, not duplicate giant piles. Candidate sequence:
 1. **Three-Stack Transfer** — linked elevated platforms above deep stock, alternating break strengths; choose between first beam knockdown and a stock-driven cascade.
 2. **Silo Spill** — huge loose stock behind breakable retaining wall; actual release inundates a lower hall and displaces/blocks a secondary target; crawler opens a path or handler redirects a load.
