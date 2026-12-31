@@ -45,3 +45,8 @@ A larger dual-load arena: two independently supported elevated bins with 6,500 f
 ## Scrap Bank (key N)
 
 A separate free-smash traversal arena with 8,000 finite loose grains in a central channel and three downstream targets. Select Heavy Ram (5), Enter and drive through the bank or steer around the fixed flanks. The HUD reports actual direction-sensitive stock load based on the latest native particle snapshot. In the matched offscreen native comparison, the direct drive under load remained near the middle while the side approach reached the far end; turning off this arena-specific load response let the direct line pass through and break the first target. The machine is still a kinematic sphere; this is a bounded occupancy-based resistance approximation, not two-way rigid-body force simulation. No legacy scoring or material laws changed.
+
+
+## Cantilever Hall (key M)
+
+A tall linked cantilever supports its own overhanging mass above two brittle trays. Use Heavy Ram (5) to strike the low stem, brake, then retreat and watch the native tower topple onto both receivers. Matched GPU runs showed meaningful fall and sequential fracture (tower, upper tray, lower tray), with the ram never near either tray in sampled frames and no fractures when the tower was pinned. This is independent of the previous stock-channel arena; every room remains selectable and resets separately. See the journal for actual counts and qualification limits.

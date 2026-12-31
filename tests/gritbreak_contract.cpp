@@ -10,6 +10,26 @@ static void require(bool ok,const char* why) {
     if (!ok) { std::cerr << why << '\n'; std::exit(1); }
 }
 int main() {
+    const auto tower=cantileverHall(), heldTower=cantileverHall(true);
+    require(tower.pos.size()==heldTower.pos.size()&&tower.pos.size()==27396&&tower.links.size()==175368&&tower.source==heldTower.source&&tower.groupStart==heldTower.groupStart,"cantilever exact geometry and identity");
+    unsigned changedPins=0,stockTower=0;std::array<unsigned,3> targetTower{};
+    for(size_t i=0;i<tower.pos.size();++i){
+        const auto& a=tower.pos[i];const auto& b=heldTower.pos[i];const auto tag=tower.source[i];
+        require(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w,"held control cannot move starting geometry");
+        if(tower.phase[i]!=heldTower.phase[i]){
+            require(tag==arcadeTargetFirst&&((tower.phase[i]^heldTower.phase[i])==kFlagPinned),"only tower pins may differ");
+            ++changedPins;
+        }
+        if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+3)++targetTower[tag-arcadeTargetFirst];
+        if(tag==arcadeStockId)++stockTower;
+    }
+    for(size_t i=0;i<tower.links.size();++i){
+        const auto& a=tower.links[i];const auto& b=heldTower.links[i];
+        require(a.a==b.a&&a.b==b.b&&a.material==b.material&&a.rest==b.rest&&a.weaker==b.weaker,"held control cannot alter links");
+        require(tower.source[a.a]==tower.source[a.b],"tower and trays communicate only through native contact");
+    }
+    require(changedPins>5000&&stockTower==5000&&targetTower[0]>10000&&targetTower[1]>1000&&targetTower[2]>1000,"finite tower and separate trays");
+    std::cout<<"Cantilever: "<<tower.pos.size()<<" particles, "<<tower.links.size()<<" links, "<<changedPins<<" held-control pin changes; host geometry passed\n";
     const auto scene=sluiceVault(), repeat=sluiceVault();
     require(scene.pos.size()==scene.vel.size() && scene.pos.size()==scene.phase.size() &&
             scene.pos.size()==scene.source.size(),"every grain needs valid identity");

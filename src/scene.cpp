@@ -785,3 +785,30 @@ Scene gritbreak::scrapBank(){
     b.s.source.resize(b.s.pos.size(),arcadeStockId);
     b.finishLinks();return std::move(b.s);
 }
+// A linked cantilever over independent native receiver trays.
+Scene gritbreak::cantileverHall(bool heldTower){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Loose ballast";
+    b.s.mat[1]=presetByKey(5)->value();b.s.matName[1]="Tower lattice";b.s.mat[1].linkBreak=.16f;
+    b.s.mat[1].color[0]=.65f;b.s.mat[1].color[1]=.52f;b.s.mat[1].color[2]=.31f;
+    b.s.mat[2]=presetByKey(4)->value();b.s.matName[2]="Receiver trays";b.s.mat[2].linkBreak=.023f;
+    b.s.mat[2].color[0]=.37f;b.s.mat[2].color[1]=.67f;b.s.mat[2].color[2]=.57f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Fixed rails";
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    b.solid({-.19f,.46f,0},39,46,22,1,{},
+        [](float x,float y,float)->bool{return x<=-.33f||y>=.66f;},
+        [heldTower](int,int y,int)->uint32_t{return heldTower||y<2?kFlagPinned:0;},
+        [](int,int y,int,int,int Y,int)->Builder::Bond{return {1,(y<8)!=(Y<8)?.7f:1.f};});
+    b.s.source.resize(b.s.pos.size(),arcadeTargetFirst);
+    for(int i=0;i<2;++i){
+        b.solid({.14f,i?.14f:.38f,0},18,3,22,2,{},nullptr,
+            [](int x,int,int)->uint32_t{return x<2||x>15?kFlagPinned:0;},
+            [](int x,int,int,int X,int,int)->Builder::Bond{return {2,(x<9)!=(X<9)?.55f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+1+i);
+    }
+    b.wholeLayers=false;b.sand(5000,{.62f,0,-.36f},1.40f,.36f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}

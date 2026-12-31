@@ -75,6 +75,7 @@ Scene transferWorks(bool downstream=false,bool heldCarrier=false);
 Scene twinBins(bool heldSecond=false);
 Scene siloSpill(bool heldGate=false);
 Scene scrapBank();
+Scene cantileverHall(bool heldTower=false);
 float stockResistance(Rig rig,Vec3 position,float x,float z,std::span<const ParticleSample> grains);
 inline bool inSiloApron(const ParticleSample& p){return p.source==arcadeStockId&&p.position.x>-.10f&&p.position.y<.21f;}
 }
