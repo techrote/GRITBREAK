@@ -1,5 +1,6 @@
 // GPL-3.0-only. CPU checks for authored geometry and game rules, not GPU physics.
 #include "gritbreak.h"
+#include "gritbreak_workshop.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -32,6 +33,30 @@ int main() {
     }
     ArcadeScore customScore;customScore.reset(custom,false);
     require(customScore.totalBonds[0]>0&&customScore.totalBonds[1]>0&&customScore.totalBonds[2]>0&&customScore.broken==0,"custom contract actual target denominators");
+    // Actual workshop edits use the same native scene builder as gameplay.
+    ArenaWorkshop workshop(workshopStarter());
+    require(workshop.preview.pos.size()==custom.pos.size()&&workshop.preview.source==custom.source,"workshop starter equals shipped Relay Yard");
+    workshop.selectRow(1);workshop.selectField(1);workshop.selectField(1);workshop.selectField(1);
+    require(workshop.fieldName(3)==std::string("Seam %")&&workshop.change(5)&&workshop.value(3)==70,"workshop seam edit");
+    require(workshop.preview.links.size()==custom.links.size(),"seam edit retains geometry");
+    auto seamChanged=false;
+    for(size_t i=0;i<custom.links.size();++i)seamChanged|=workshop.preview.links[i].weaker!=custom.links[i].weaker;
+    require(seamChanged,"workshop seam changes native bond settings");
+    auto initialCount=workshop.preview.pos.size();
+    require(workshop.add(true)&&workshop.preview.pos.size()==initialCount+100,"new stock creates finite native grains");
+    auto staged=workshop.draft;
+    require(!workshop.change(1000)&&workshop.preview.pos.size()==initialCount+100&&workshop.draft.stock.back().count==100,"invalid edit leaves valid preview intact");
+    std::ostringstream workshopSaved;workshop.exportTo(workshopSaved);
+    require(workshop.change(1)&&workshop.preview.pos.size()==initialCount+200,"count edit changes native stock");
+    std::istringstream workshopReopen(workshopSaved.str());
+    require(workshop.import(workshopReopen)&&workshop.preview.pos.size()==initialCount+100,"workshop reopen restores saved edit");
+    std::istringstream invalid("GRITARENA 2\nseed 1\nend\n");
+    require(!workshop.import(invalid)&&workshop.preview.pos.size()==initialCount+100,"bad import does not touch staged scene");
+    require(workshop.remove()&&workshop.preview.pos.size()==initialCount,"remove loose stock returns exact native count");
+    require(workshop.add(false)&&workshop.preview.pos.size()==initialCount+4*5*4,"workshop adds actual native solid");
+    require(workshop.remove()&&workshop.preview.pos.size()==initialCount,"removing solid is reversible");
+    workshop.row=1;workshop.field=4;
+    require(!workshop.change(-100)&&workshop.draft.solids[0].x==staged.solids[0].x,"obstructed spawn edit is transactional");
     auto rejected=[](std::string str){try{std::istringstream in(str);readArena(in);return false;}catch(const std::runtime_error&){return true;}};
     require(rejected(saved.str()+"solid 0 1 1 65 2 2 2 2 2 2\n"),"post-end records rejected");
     require(rejected("GRITARENA 2\nseed 73\nend\n"),"unsupported schema rejected");

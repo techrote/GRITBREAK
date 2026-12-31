@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include "gritbreak.h"
+#include "gritbreak_workshop.h"
 
 namespace {
 using namespace gritbreak;
@@ -320,8 +321,109 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.text(bx,y+72,L"RAM "+std::wstring(r.driver.ramClear?L"CLEAR":L"NEAR CARGO")+L"  /  "+(r.driver.cargoSlow?L"STILL":L"MOVING"),
         r.driver.ramClear&&r.driver.cargoSlow?RGB(101,230,174):RGB(240,194,99),12,FW_BOLD);
 }
+// Two orthogonal native-particle previews; editor does not advance the solver.
+void renderWorkshop(Bitmap& b,const ArenaWorkshop& a){
+    const int w=b.w,h=b.h,left=360, cw=w-left-24, ph=(h-106)/2;
+    const auto gold=RGB(242,194,118),muted=RGB(153,181,182),ink=RGB(226,235,232);
+    b.clear(RGB(14,19,23));
+    b.text(18,12,L"ARENA WORKSHOP",gold,25,FW_BOLD);
+    b.text(18,44,L"Staged geometry / native particles",muted);
+    auto ws=[](const std::string& str){return std::wstring(str.begin(),str.end());};
+    b.text(18,78,L"Object "+std::to_wstring(a.row+1)+L" / "+std::to_wstring(a.rows()),ink,18,FW_BOLD);
+    b.text(18,104,a.row==0?L"World seed":a.isSolid()?L"Solid / target "+std::to_wstring(a.draft.solids[a.row-1].target):L"Finite loose stock",gold);
+    for(size_t f=0;f<a.fields();++f){
+        const int y=140+27*int(f);
+        if(f==a.field)b.fill(12,y-1,333,25,RGB(47,67,67));
+        b.text(18,y,ws(a.fieldName(f)),f==a.field?gold:ink);
+        b.text(255,y,std::to_wstring(a.value(f)),f==a.field?gold:ink);
+    }
+    b.text(18,h-151,L"Up/Down object   Left/Right field",muted);
+    b.text(18,h-128,L"+/- edit (Shift: x5)   I solid / O stock",muted);
+    b.text(18,h-105,L"Delete object   S save copy   L reopen copy",muted);
+    b.text(18,h-82,L"Enter apply (paused)   Esc discard",gold);
+    b.text(18,h-49,ws(a.status),ink,14);
+    // Colour by actual source identity; selected authored bounds are overlaid.
+    auto colour=[](uint32_t source){
+        return source==arcadeStockId?RGB(218,173,91):source==arcadeTargetFirst?RGB(208,108,75):
+            source==arcadeTargetFirst+1?RGB(116,186,207):source==arcadeTargetFirst+2?RGB(170,148,214):RGB(85,130,130);
+    };
+    for(int panel=0;panel<2;++panel){
+        const int top=56+panel*(ph+20);
+        b.fill(left,top,cw,ph,RGB(32,43,46));
+        b.text(left+8,top+4,panel?L"FRONT / HEIGHT":L"PLAN / DEPTH",muted,14,FW_BOLD);
+        for(size_t i=0;i<a.preview.pos.size();++i){
+            const auto p=a.preview.pos[i];
+            const float u=(p.x-bayMin.x)/(bayMax.x-bayMin.x);
+            const float v=panel?1.f-p.y/bayMax.y:(p.z-bayMin.z)/(bayMax.z-bayMin.z);
+            const int x=left+8+int(u*(cw-16)),y=top+26+int(v*(ph-34));
+            const auto c=colour(a.preview.source[i]);
+            const auto pixel=(uint32_t(GetRValue(c))<<16)|(uint32_t(GetGValue(c))<<8)|GetBValue(c);
+            if(x>=0&&x+1<w&&y>=0&&y+1<h){b.px[size_t(y)*w+x]=pixel;b.px[size_t(y)*w+x+1]=pixel;b.px[size_t(y+1)*w+x]=pixel;b.px[size_t(y+1)*w+x+1]=pixel;}
+        }
+        if(a.row){
+            float x0,x1,y0,y1,z0,z1;
+            if(a.isSolid()){
+                const auto o=a.draft.solids[a.row-1];x0=(o.x-o.nx)*.01f;x1=(o.x+o.nx)*.01f;
+                y0=(o.y-o.ny)*.01f;y1=(o.y+o.ny)*.01f;z0=(o.z-o.nz)*.01f;z1=(o.z+o.nz)*.01f;
+            }else{
+                const auto o=a.draft.stock[a.row-1-a.draft.solids.size()];
+                x0=o.x*.01f;x1=o.hiX*.01f;y0=o.y*.01f;z0=o.z*.01f;z1=o.hiZ*.01f;
+                const int nx=std::max(1,int((x1-x0)/.0224f-.5f)),nz=std::max(1,int((z1-z0)/.0224f-.5f));
+                y1=y0+.0205f+float((o.count-1)/(nx*nz))*.0144f;
+            }
+            auto point=[&](float x,float yz){const float u=(x-bayMin.x)/(bayMax.x-bayMin.x);
+                const float v=panel?1.f-yz/bayMax.y:(yz-bayMin.z)/(bayMax.z-bayMin.z);
+                return POINT{left+8+int(u*(cw-16)),top+26+int(v*(ph-34))};};
+            const float v0=panel?y0:z0,v1=panel?y1:z1;
+            const auto p0=point(x0,v0),p1=point(x1,v0),p2=point(x1,v1),p3=point(x0,v1);
+            b.line(p0,p1,gold,2);b.line(p1,p2,gold,2);b.line(p2,p3,gold,2);b.line(p3,p0,gold,2);
+        }
+    }
+    b.text(left,14,std::to_wstring(a.preview.pos.size())+L" grains / "+std::to_wstring(a.preview.links.size())+L" links",ink,17,FW_BOLD);
+}
 struct Window {
     Run run;
+    std::optional<ArenaWorkshop> workshop;
+    std::filesystem::path savedWorkshop;
+    void openWorkshop(){
+        release();run.paused=true;
+        workshop.emplace(run.custom?*run.custom:workshopStarter());
+    }
+    void workshopKey(WPARAM k){
+        if(!workshop)return;
+        auto& a=*workshop;
+        if(k==VK_ESCAPE||k=='T'){workshop.reset();release();return;}
+        if(k==VK_RETURN){run.custom=a.draft;run.selectLevel(15);workshop.reset();release();top=false;return;}
+        if(k==VK_UP)a.selectRow(-1);
+        if(k==VK_DOWN)a.selectRow(1);
+        if(k==VK_LEFT)a.selectField(-1);
+        if(k==VK_RIGHT)a.selectField(1);
+        const int delta=(GetKeyState(VK_SHIFT)&0x8000)?5:1;
+        if(k==VK_ADD||k==VK_OEM_PLUS)a.change(delta);
+        if(k==VK_SUBTRACT||k==VK_OEM_MINUS)a.change(-delta);
+        if(k==VK_DELETE)a.remove();
+        if(k=='I')a.add(false);
+        if(k=='O')a.add(true);
+        if(k=='S'){
+            std::ostringstream out;a.exportTo(out);const auto data=out.str();
+            for(int n=1;n<=999;++n){
+                const auto name=L"workshop-"+std::to_wstring(n)+L".arena";
+                HANDLE f=CreateFileW(name.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+                if(f==INVALID_HANDLE_VALUE){if(GetLastError()==ERROR_FILE_EXISTS)continue;a.status="Save failed";return;}
+                DWORD written=0;const bool ok=WriteFile(f,data.data(),DWORD(data.size()),&written,nullptr)&&written==data.size();
+                CloseHandle(f);
+                if(!ok){DeleteFileW(name.c_str());a.status="Save failed";return;}
+                savedWorkshop=name;a.status="Saved workshop-"+std::to_string(n)+".arena";return;
+            }
+            a.status="No unused workshop filename";
+        }
+        if(k=='L'){
+            if(savedWorkshop.empty()){a.status="Save a copy first";return;}
+            std::ifstream in(savedWorkshop);
+            if(!in){a.status="Could not open saved copy";return;}
+            a.import(in);
+        }
+    }
     bool up=false,down=false,left=false,right=false,boost=false,brake=false,top=false,raise=false,lower=false;
     double carry=0;
     std::chrono::steady_clock::time_point last=std::chrono::steady_clock::now();
@@ -333,7 +435,7 @@ struct Window {
     }
     void update(){
         auto now=std::chrono::steady_clock::now();const auto elapsed=std::chrono::duration<double>(now-last).count(); last=now;
-        if(run.paused||!run.playing()){carry=0;return;}
+        if(workshop||run.paused||!run.playing()){carry=0;return;}
         carry+=std::min(.07,elapsed);
         for(int i=0;i<2&&carry>=frameDt;++i,carry-=frameDt){
             const float gain=run.driveGain(boost);
@@ -342,6 +444,26 @@ struct Window {
         carry=std::min(carry,double(frameDt));
     }
 };
+int workshopWitness(){
+    Window v;const auto before=v.run.level;const auto count=v.run.scene.pos.size();
+    v.openWorkshop();
+    if(!v.workshop||!v.run.paused)return 41;
+    v.workshopKey(VK_DOWN);v.workshopKey(VK_RIGHT);v.workshopKey(VK_RIGHT);v.workshopKey(VK_RIGHT);
+    v.workshopKey(VK_ADD);v.workshopKey('O');v.workshopKey('S');
+    if(v.savedWorkshop.empty())return 42;
+    const auto expected=v.workshop->preview.pos.size();v.workshopKey(VK_ADD);v.workshopKey('L');
+    if(v.workshop->preview.pos.size()!=expected)return 43;
+    Bitmap b(1120,760);renderWorkshop(b,*v.workshop);if(!b.save("workshop-stage.bmp"))return 44;
+    v.workshopKey(VK_ESCAPE);
+    if(v.workshop||v.run.level!=before||v.run.scene.pos.size()!=count)return 45;
+    v.openWorkshop();v.workshopKey('L');v.workshopKey(VK_RETURN);
+    if(v.workshop||v.run.level!=15||v.run.scene.pos.size()!=expected||!v.run.paused)return 46;
+    v.run.reset();if(v.run.scene.pos.size()!=expected||!v.run.paused||v.run.ticks)return 47;
+    render(b,v.run,false,false);if(!b.save("workshop-applied.bmp"))return 48;
+    std::ofstream receipt("workshop-witness.txt");
+    receipt<<"distinct staged, saved, modified, reopened, discarded and applied grains "<<expected<<" native links "<<v.run.scene.links.size()<<std::endl;
+    return receipt?0:49;
+}
 LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(wnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
     auto* v=reinterpret_cast<Window*>(GetWindowLongPtrW(wnd,GWLP_USERDATA));
@@ -351,11 +473,13 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
         case WM_ERASEBKGND:return 1;
         case WM_PAINT:{
             RECT rc{};GetClientRect(wnd,&rc);PAINTSTRUCT ps{};HDC target=BeginPaint(wnd,&ps);
-            if(rc.right>=540&&rc.bottom>=350){Bitmap b(rc.right,rc.bottom);render(b,v->run,v->top,v->boost);BitBlt(target,0,0,b.w,b.h,b.dc,0,0,SRCCOPY);}
+            if(rc.right>=540&&rc.bottom>=350){Bitmap b(rc.right,rc.bottom);if(v->workshop)renderWorkshop(b,*v->workshop);else render(b,v->run,v->top,v->boost);BitBlt(target,0,0,b.w,b.h,b.dc,0,0,SRCCOPY);}
             EndPaint(wnd,&ps);return 0;}
         case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={800,540};return 0;}
         case WM_TIMER:v->update();InvalidateRect(wnd,nullptr,FALSE);return 0;
         case WM_KEYDOWN:
+            if(v->workshop){if(!(lp&(1LL<<30)))v->workshopKey(wp);InvalidateRect(wnd,nullptr,FALSE);return 0;}
+            if(wp=='T'&&!(lp&(1LL<<30))){v->openWorkshop();InvalidateRect(wnd,nullptr,FALSE);return 0;}
             v->key(wp,true);
             if(!(lp&(1LL<<30))){
                 if(wp==VK_RETURN)v->run.paused=!v->run.paused;
@@ -955,6 +1079,7 @@ int witness(){
 }
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
+    if(std::wstring(args)==L"--workshop-witness")return workshopWitness();
     if(std::wstring(args)==L"--press-witness")return pressWitness();
     if(std::wstring(args)==L"--bank-witness")return bankWitness();
     if(std::wstring(args)==L"--cantilever-witness")return cantileverWitness();if(std::wstring(args)==L"--silo-witness")return siloWitness();
@@ -986,7 +1111,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     }else if(command.rfind(L"--arena",0)==0)throw std::runtime_error("Usage: --arena filename");
     WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));cls.lpszClassName=L"GritbreakVault";
     if(!RegisterClassW(&cls))return 1;
-    HWND wnd=CreateWindowExW(0,cls.lpszClassName,L"GRITBREAK - Demolition arenas",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1120,760,nullptr,nullptr,inst,&v);
+    HWND wnd=CreateWindowExW(0,cls.lpszClassName,L"GRITBREAK - Demolition arenas (T: Workshop)",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1120,760,nullptr,nullptr,inst,&v);
     if(!wnd)return 2;ShowWindow(wnd,show);SetTimer(wnd,1,16,nullptr);
     MSG m{};while(GetMessageW(&m,nullptr,0,0)>0){TranslateMessage(&m);DispatchMessageW(&m);}return int(m.wParam);
 }catch(const std::exception& e){MessageBoxA(nullptr,e.what(),"GRITBREAK startup error",MB_OK|MB_ICONERROR);return 3;}
