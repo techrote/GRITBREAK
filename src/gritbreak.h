@@ -47,7 +47,7 @@ struct Driver {
     unsigned tailInCatch=0, tailInBed=0;
     float tailMeanX=0;
     Result result = Result::Playing;
-    void step(SimParams&, float x, float z, bool brake, float dt, int substeps, float lift=0.f);
+    void step(SimParams&, float x, float z, bool brake, float dt, int substeps, float lift=0.f,float stockLoad=0.f);
     void observe(std::span<const ParticleSample>, float dt, uint32_t broken);
 };
 Scene sluiceVault();
@@ -74,5 +74,7 @@ Scene arcadeYard();
 Scene transferWorks(bool downstream=false,bool heldCarrier=false);
 Scene twinBins(bool heldSecond=false);
 Scene siloSpill(bool heldGate=false);
+Scene scrapBank();
+float stockResistance(Rig rig,Vec3 position,float x,float z,std::span<const ParticleSample> grains);
 inline bool inSiloApron(const ParticleSample& p){return p.source==arcadeStockId&&p.position.x>-.10f&&p.position.y<.21f;}
 }

@@ -758,3 +758,30 @@ Scene gritbreak::siloSpill(bool heldGate){
     b.s.source.resize(b.s.pos.size(),arcadeStockId);
     b.finishLinks();return std::move(b.s);
 }
+// Scrap Bank: traverse or plough a free-spreading, finite central mound. No gate.
+Scene gritbreak::scrapBank(){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Loose scrap";
+    b.s.mat[0].color[0]=.72f;b.s.mat[0].color[1]=.42f;b.s.mat[0].color[2]=.19f;
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Brittle panels";b.s.mat[1].linkBreak=.047f;
+    b.s.mat[2]=presetByKey(10)->value();b.s.matName[2]="Concrete ribs";b.s.mat[2].linkBreak=.065f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Fixed boundary";
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    // Fixed low flanks keep a genuine narrow central stock channel and open side paths.
+    for(float z:{-.235f,.235f})b.solid({.01f,.22f,z},38,22,2,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Three targets well beyond the bank; side gaps are genuine alternative lines.
+    for(unsigned i=0;i<3;++i){
+        const float x=.56f+.40f*i;
+        const float z=i==1?-.20f:.16f;
+        b.solid({x,.25f,z},5,25,20,1,{},nullptr,
+            [](int,int y,int)->uint32_t{return y==0?kFlagPinned:0;},
+            [](int,int y,int z,int,int Y,int Z)->Builder::Bond{return {1,(y/6!=Y/6||z/6!=Z/6)?.60f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+i);
+    }
+    b.wholeLayers=false;
+    b.sand(8000,{-.14f,0,-.13f},.24f,.13f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}

@@ -4,13 +4,15 @@
 #include <cmath>
 
 namespace gritbreak {
-void Driver::step(SimParams& p, float x, float z, bool brake, float dt, int substeps, float lift) {
+void Driver::step(SimParams& p, float x, float z, bool brake, float dt, int substeps, float lift,float stockLoad) {
     const auto cfg=profile(rig);
     const Vec3 from = position;
     if (result == Result::Playing) {
         const float n = std::max(1.f, std::hypot(x,z));
         const float limit = std::min(cfg.speed, speedLimit(substeps,.01f)*.5f);
-        const float drag = std::exp(-(brake?cfg.brakeDrag:(x||z?.8f:1.2f))*dt);
+        // Optional arena-local dissipative travel load, sampled from real loose stock.
+        const float load=std::clamp(stockLoad,0.f,1.f);
+        const float drag = std::exp(-(brake?cfg.brakeDrag:(x||z?.8f:1.2f)+load*18.f)*dt);
         velocity.x = velocity.x*drag + (brake?0:x/n)*cfg.acceleration*dt;
         velocity.z = velocity.z*drag + (brake?0:z/n)*cfg.acceleration*dt;
         const float s = std::max(1.f,std::hypot(velocity.x,velocity.z)/limit);
@@ -27,6 +29,25 @@ void Driver::step(SimParams& p, float x, float z, bool brake, float dt, int subs
     p.ball = true;
     p.ballRadius = cfg.radius;
     p.ballFrom = from; p.ballTo = position;
+}
+
+float stockResistance(Rig rig,Vec3 position,float x,float z,std::span<const ParticleSample> grains){
+    const float magnitude=std::hypot(x,z);
+    if(magnitude<.0001f)return 0;
+    x/=magnitude;z/=magnitude;
+    const float r=profile(rig).radius;
+    unsigned count=0;
+    // Only current loose stock ahead, spanning the actual swept height and width.
+    for(const auto& g:grains){
+        if(g.source!=arcadeStockId)continue;
+        const float dx=g.position.x-position.x,dz=g.position.z-position.z;
+        const float ahead=dx*x+dz*z, lateral=std::abs(dx*z-dz*x);
+        if(ahead>=r*.15f&&ahead<=r+.15f&&lateral<=r+g.radius&&
+           std::abs(g.position.y-position.y)<=r+g.radius)++count;
+    }
+    // Broad Roller is geared for load; other rigs lose more rate for the same density.
+    const float density=float(count)/std::max(1.f,(r+.15f)*r*r*4000.f);
+    return std::clamp(density*(rig==Rig::BroadRoller?.55f:1.f),0.f,1.f);
 }
 
 ReceiverGate Driver::receiverGate() const {

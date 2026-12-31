@@ -186,6 +186,15 @@ int main() {
     ArcadeScore siloScore;siloScore.reset(silo,true);
     require(siloScore.totalBonds[0]>8000&&siloScore.totalBonds[1]>1000&&siloScore.totalBonds[2]>1000,"gate and apron tiles real independent targets");
     require(inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{-.2f,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.30f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeTargetFirst}),"only actual low released bulk counted in apron");
+    const auto bank=scrapBank(), bankAgain=scrapBank();
+    require(bank.source==bankAgain.source&&bank.pos.size()==bankAgain.pos.size()&&bank.links.size()==bankAgain.links.size(),"Scrap Bank repeatable finite scene");
+    require(std::count(bank.source.begin(),bank.source.end(),arcadeStockId)==8000,"Scrap Bank stock");
+    std::vector<ParticleSample> obstruction(150,{1,{.24f,.15f,0},{},.01f,0,arcadeStockId});
+    require(stockResistance(Rig::HeavyRam,{0,.155f,0},1,0,obstruction)>.1f&&
+            stockResistance(Rig::HeavyRam,{0,.155f,0},-1,0,obstruction)==0&&
+            stockResistance(Rig::HeavyRam,{0,.7f,0},1,0,obstruction)==0,"only actual ahead contacting stock obstructs in direction");
+    for(auto& g:obstruction)g.source=arcadeTargetFirst;
+    require(stockResistance(Rig::HeavyRam,{0,.155f,0},1,0,obstruction)==0,"target cells not miscounted as loose bank");
     const auto yard=arcadeYard(), yardRepeat=arcadeYard();
     require(yard.pos.size()>30000 && yard.pos.size()<50000 &&
             yard.pos.size()==yard.source.size() && yard.pos.size()==yard.phase.size() &&

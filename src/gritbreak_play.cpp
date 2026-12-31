@@ -27,19 +27,21 @@ struct Run {
     std::vector<uint32_t> brokenBits;
     std::vector<ParticleSample> sample;
     unsigned ticks=0, seated=0, apronStock=0;
+    float stockLoad=0;bool bankFeedback=true;
     bool paused=true;
     int level=1;
     Rig rig=Rig::HeavyRam;
     Run(){select(false);}
     void select(bool catchhouse,bool withNet=true){selectLevel(catchhouse?2:1,withNet);}
-    bool arcadeMode() const{return level==4||level==8||level==9||level==10||level==11;}
+    bool arcadeMode() const{return level==4||level==8||level==9||level==10||level==11||level==12;}
     bool playing() const{return arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
     float driveGain(bool boost) const{return boost?1.f:(level==2?.15f:level==3?.19f:arcadeMode()?profile(rig).precision:.24f);}
     void selectLevel(int which,bool modifier=true){
         level=which;
         rig=Rig::HeavyRam;
-        scene=level==11?siloSpill(!modifier):level==10?twinBins(!modifier):level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
-        arcade.freeSmash=level==8||level==9||level==10||level==11;
+        scene=level==12?scrapBank():level==11?siloSpill(!modifier):level==10?twinBins(!modifier):level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
+        arcade.freeSmash=level==8||level==9||level==10||level==11||level==12;
+        bankFeedback=modifier;
         driver.catchhouse=level==2;
         driver.tailings=level==3;
         sim.load(scene,true);
@@ -77,11 +79,12 @@ struct Run {
         if(level==3)driver.position=tailStart;
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
         if(arcadeMode())arcade.reset(scene,arcade.freeSmash);
-        ticks=0; apronStock=0; paused=true; read(0);
+        ticks=0; apronStock=0;stockLoad=0; paused=true; read(0);
     }
     void advance(float x,float z,bool brake,float lift=0){
         if(paused||!playing())return;
-        driver.step(params,x,z,brake,frameDt,scene.substeps,lift);
+        stockLoad=level==12&&bankFeedback?stockResistance(rig,driver.position,x,z,sample):0.f;
+        driver.step(params,x,z,brake,frameDt,scene.substeps,lift,stockLoad);
         sim.step(params,scene.substeps);
         ++ticks;
         // Match the established witness's 10 Hz receiver observation. Render reads faster separately.
@@ -249,12 +252,13 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         b.fill(x,12,74,22,i==r.level?RGB(42,95,91):RGB(35,49,53));
         b.text(x+8,14,i==1?L"1 SLUICE":i==2?L"2 NET":i==3?L"3 MUD":L"4 SMASH",RGB(185,219,215),12,FW_BOLD);
     }
-    b.text(20,12,r.arcadeMode()?(r.level==11?L"GRITBREAK  /  SILO SPILL":r.level==10?L"GRITBREAK  /  TWIN BINS":r.level==9?L"GRITBREAK  /  TRIPWORKS":r.level==8?L"GRITBREAK  /  TRANSFER WORKS":L"GRITBREAK  /  ARCADE YARD"):r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
+    b.text(20,12,r.arcadeMode()?(r.level==12?L"GRITBREAK  /  SCRAP BANK":r.level==11?L"GRITBREAK  /  SILO SPILL":r.level==10?L"GRITBREAK  /  TWIN BINS":r.level==9?L"GRITBREAK  /  TRIPWORKS":r.level==8?L"GRITBREAK  /  TRANSFER WORKS":L"GRITBREAK  /  ARCADE YARD"):r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
     b.text(20,43,L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
     b.text(20,64,r.arcadeMode()?L"Q / E  Lift   Enter  Pause   R  Reset   F  Free / contract   1-3 Legacy   4 Arcade":
         L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1-3 Legacy     4 Arcade     Esc  Exit",RGB(154,183,185),15);
-    if(r.arcadeMode())b.text(20,84,L"5 Ram  /  6 Roller  /  7 Striker  /  8 Transfer / 9 Tripworks / 0 Twin / B Silo",RGB(185,219,215),14);
+    if(r.arcadeMode())b.text(20,84,L"5 Ram  /  6 Roller  /  7 Striker  /  8 Transfer / 9 Tripworks / 0 Twin / B Silo / N Bank",RGB(185,219,215),14);
     if(r.level==9&&w>=990)b.text(w-515,84,L"Tripworks: lift Striker 53 cm",RGB(185,219,215),13);
+    if(r.level==12&&w>=990)b.text(w-280,84,L"Sweep or bypass bank",RGB(185,219,215),13);
     if(r.level==11&&w>=990)b.text(w-320,84,L"Roller: raise slightly, drive left; withdraw",RGB(185,219,215),13);
     if(r.level==10&&w>=990)b.text(w-360,84,L"Twin Bins: lift Striker 53 cm; brake between bins",RGB(185,219,215),13);
     int y=h-100;
@@ -277,7 +281,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
             (r.level==11?L"  /  Apron B ":r.level==10?L"  /  Tiles ":r.level==9?L"  /  Trip tiles ":L"  /  3 ")+std::to_wstring(ar.brokenBonds[2])+L"     "+(ar.freeSmash?L"Explore":L"Hit 2+ targets; move 100 grains"),RGB(135,172,175),14);
         b.text(bx,y+12,std::wstring(r.rig==Rig::BroadRoller?L"BROAD ROLLER  ":r.rig==Rig::HighStriker?L"HIGH STRIKER  ":L"HEAVY RAM  ")+decimal(std::hypot(r.driver.velocity.x,r.driver.velocity.z))+L" m/s",RGB(156,218,221),14,FW_BOLD);
         b.text(bx,y+36,((r.level==9||r.level==10||r.level==11)?L"LIFT "+decimal((r.driver.position.y-profile(r.rig).radius)*100)+L"cm  /  MOVING ":L"MOVING >0.15 m/s   ")+std::to_wstring(ar.moving),RGB(205,221,221),14);
-        b.text(bx,y+58,r.level==11?L"APRON STOCK  "+std::to_wstring(r.apronStock):L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
+        b.text(bx,y+58,r.level==12?L"STOCK LOAD  "+std::to_wstring(int(r.stockLoad*100))+L"%":r.level==11?L"APRON STOCK  "+std::to_wstring(r.apronStock):L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
         b.text(bx,y+78,L"NATIVE GRAINS   "+std::to_wstring(r.sample.size()),RGB(135,172,175),12);
         return;
     }
@@ -344,6 +348,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp==VK_TAB)v->top=!v->top;
                 if(wp=='R'){v->run.reset();v->release();}
                 if(wp=='1'||wp=='2'||wp=='3'||wp=='4'||wp=='8'||wp=='9'||wp=='0'){v->run.selectLevel(wp=='0'?10:int(wp-'0'));v->release();v->top=false;}
+                if(wp=='N'){v->run.selectLevel(12);v->release();v->top=false;}
                 if(wp=='B'){v->run.selectLevel(11);v->release();v->top=false;}
                 if(wp>='5'&&wp<='7'&&v->run.arcadeMode()){v->run.selectRig(static_cast<Rig>(wp-'5'));v->release();}
                 if(wp=='F'&&v->run.arcadeMode()){v->run.arcade.freeSmash=!v->run.arcade.freeSmash;v->run.reset();v->release();}
@@ -573,6 +578,39 @@ int siloWitness(){
     }
     ok &= exitGate[0]==0&&exitGate[1]>1000&&exitGate[2]==0&&spillPeak[0]==0&&spillPeak[1]>=150&&spillPeak[2]<spillPeak[1]/4&&firstBulk[1]>firstGate[1]&&firstGate[1]>0; out<<"valid "<<ok<<std::endl; return ok?0:26;
 }
+int bankWitness(){
+    Run r;Bitmap b(1120,760);std::ofstream out("bank-witness.txt");if(!out)return 20;
+    bool ok=true;std::array<float,3> travel{},load{};std::array<unsigned,3> high{},displaced{},fracture{},moving{};
+    for(unsigned arm=0;arm<3;++arm){
+        r.selectLevel(12,arm!=1);r.selectRig(Rig::HeavyRam);r.reset();
+        if(arm==0){render(b,r,false,false);ok &= b.save("bank-start.bmp");}
+        r.paused=false;
+        std::vector<Vec3> settled(r.scene.pos.size());
+        const auto begin=std::chrono::steady_clock::now();
+        for(unsigned t=0;t<270&&r.playing();++t){
+            // 90 tick settlement, then direct drive or turn around the shoulder.
+            const bool move=t>=90;
+            const float x=!move?0.f:arm==2&&t<142?0.f:1.f;
+            const float z=move&&arm==2&&t<142?1.f:0.f;
+            r.advance(x,z,!move);
+            if(t==89)for(const auto& g:r.sample)settled[g.id-1]=g.position;
+            if(move){high[arm]+=r.stockLoad>.45f;load[arm]=std::max(load[arm],r.stockLoad);}
+            if(move&&r.ticks%6==0){
+                unsigned changed=0;
+                moving[arm]=std::max(moving[arm],r.arcade.moving);
+                for(auto& g:r.sample)if(g.source==arcadeStockId){const auto& prev=settled[g.id-1];changed+=std::hypot(g.position.x-prev.x,g.position.z-prev.z)>.08f;}
+                displaced[arm]=std::max(displaced[arm],changed);
+            }
+            if(t==229){render(b,r,false,false);ok &= b.save("bank-arm"+std::to_string(arm)+".bmp");}
+        }
+        travel[arm]=r.driver.position.x;fracture[arm]=r.arcade.brokenBonds[0];
+        out<<"arm "<<arm<<" grains "<<r.sample.size()<<" bonds "<<r.scene.links.size()<<" stock "<<r.arcade.stock<<" x "<<travel[arm]<<" z "<<r.driver.position.z<<" high "<<high[arm]<<" maxload "<<load[arm]<<" displaced_after_settle "<<displaced[arm]<<" peak_moving "<<moving[arm]<<" wall_ms "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count()/r.ticks<<" fracture "<<fracture[arm]<<" bad "<<r.sim.stats().badParticles<<std::endl;
+        ok &= r.arcade.stock==8000&&r.sim.stats().badParticles==0&&r.playing();
+        r.reset();ok &= r.paused&&r.ticks==0&&r.stockLoad==0&&r.arcade.broken==0;
+    }
+    ok &= high[0]>10&&high[1]==0&&travel[1]>travel[0]+.10f&&travel[2]>travel[0]+.10f&&high[2]<high[0]&&displaced[0]>displaced[2]+100;
+    out<<"valid "<<ok<<std::endl;return ok?0:26;
+}
 int catchSettleDiagnostic(){
     Run r; r.select(true); r.paused=false;
     std::ofstream out("catch-settle.csv");
@@ -784,6 +822,7 @@ int witness(){
 }
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
+    if(std::wstring(args)==L"--bank-witness")return bankWitness();
     if(std::wstring(args)==L"--silo-witness")return siloWitness();
     if(std::wstring(args)==L"--twinbins-witness")return twinWitness();
     if(std::wstring(args)==L"--transfer-witness")return transferWitness();
