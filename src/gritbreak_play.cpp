@@ -52,6 +52,8 @@ struct Run {
         std::copy(std::begin(scene.mat),std::end(scene.mat),std::begin(params.mat));
         params.dt=frameDt/scene.substeps;
         params.airDrag=level==2?.7f:level==3?.45f:0.f;
+        // Exact seat/dwell receivers must not depend on GPU cell-scatter arrival order.
+        params.reproducible=level==1||level==2;
         reset();
     }
     void selectRig(Rig wanted){if(arcadeMode()&&rig!=wanted){rig=wanted;reset();}}
