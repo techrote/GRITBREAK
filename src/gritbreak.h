@@ -3,7 +3,9 @@
 #pragma once
 #include "sim.h"
 #include <array>
+#include <algorithm>
 #include <span>
+#include <iosfwd>
 
 namespace gritbreak {
 inline constexpr uint32_t cargoId = 2;
@@ -47,7 +49,7 @@ struct Driver {
     unsigned tailInCatch=0, tailInBed=0;
     float tailMeanX=0;
     Result result = Result::Playing;
-    void step(SimParams&, float x, float z, bool brake, float dt, int substeps, float lift=0.f);
+    void step(SimParams&, float x, float z, bool brake, float dt, int substeps, float lift=0.f,float stockLoad=0.f);
     void observe(std::span<const ParticleSample>, float dt, uint32_t broken);
 };
 Scene sluiceVault();
@@ -73,4 +75,27 @@ struct ArcadeScore {
 Scene arcadeYard();
 Scene transferWorks(bool downstream=false,bool heldCarrier=false);
 Scene twinBins(bool heldSecond=false);
+Scene siloSpill(bool heldGate=false);
+Scene scrapBank();
+Scene cantileverHall(bool heldTower=false);
+Scene pressHall();
+// A versioned, integer-centimetre authoring format builds ordinary native
+// Scene data, never a render-only proxy. Parsing rejects unsafe inputs.
+struct ArenaSolid {
+    int target, material, support, seam, x,y,z, nx,ny,nz;
+};
+struct ArenaStock { int count,x,y,z,hiX,hiZ; };
+struct ArenaSpec {
+    unsigned seed=7;
+    std::vector<ArenaSolid> solids;
+    std::vector<ArenaStock> stock;
+};
+ArenaSpec readArena(std::istream&);
+void writeArena(std::ostream&,const ArenaSpec&);
+Scene authoredArena(const ArenaSpec&);
+inline constexpr uint32_t pressHeadId=24;
+inline constexpr float pressTop=.76f, pressBottom=.13f, pressRate=.48f;
+inline float pressHeight(float height,float input,float dt){return std::clamp(height+std::clamp(input,-1.f,1.f)*pressRate*dt,pressBottom,pressTop);}
+float stockResistance(Rig rig,Vec3 position,float x,float z,std::span<const ParticleSample> grains);
+inline bool inSiloApron(const ParticleSample& p){return p.source==arcadeStockId&&p.position.x>-.10f&&p.position.y<.21f;}
 }

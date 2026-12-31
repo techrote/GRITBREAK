@@ -11,6 +11,9 @@
 #include <functional>
 #include <random>
 #include <stdexcept>
+#include <sstream>
+#include <locale>
+#include <limits>
 
 namespace {
 constexpr float R = 0.01f;                 // grain radius in meters
@@ -723,4 +726,223 @@ Scene gritbreak::twinBins(bool heldSecond){
     b.sand(6500,{.36f,.785f,-.35f},1.33f,.35f);
     b.s.source.resize(b.s.pos.size(),arcadeStockId);
     b.finishLinks();return std::move(b.s);
+}
+
+ // Silo Spill: gravity-fed bulk release through a destructible vertical gate.
+ // The receiver lane is below the raised bin. Only actual contact changes it.
+Scene gritbreak::siloSpill(bool heldGate){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value(); b.s.matName[0]="Bulk sand";
+    b.s.mat[0].color[0]=.72f;b.s.mat[0].color[1]=.48f;b.s.mat[0].color[2]=.22f;
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Retainer";
+    b.s.mat[1].linkBreak=.023f;
+    b.s.mat[2]=presetByKey(4)->value();b.s.matName[2]="Apron tiles";
+    b.s.mat[2].linkBreak=.023f;b.s.mat[2].color[0]=.38f;b.s.mat[2].color[1]=.65f;b.s.mat[2].color[2]=.52f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Silo frame";
+    b.s.mat[3].color[0]=.20f;b.s.mat[3].color[1]=.33f;b.s.mat[3].color[2]=.40f;
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    // Raised floor, rear wall and side walls physically contain the bulk.
+    b.solid({-.74f,.24f,0},52,3,42,3,{},nullptr,pin);
+    b.solid({-.86f,.53f,0},3,28,44,3,{},nullptr,pin);
+    for(float z:{-.43f,.43f})b.solid({-.74f,.53f,z},52,28,3,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Lower edge and outer jambs remain anchored; the inner panel fractures.
+    b.solid({-.205f,.54f,0},3,27,40,1,{},nullptr,
+        [heldGate](int,int y,int z)->uint32_t{return heldGate||y<2||z<2||z>37?kFlagPinned:0;},
+        [](int,int y,int z,int,int Y,int Z)->Builder::Bond{
+            return {1,(y/5!=Y/5||z/8!=Z/8)?.55f:1.f};});
+    b.s.source.resize(b.s.pos.size(),arcadeTargetFirst);
+    for(float x:{.03f,.29f}){
+        b.solid({x,.12f,0},11,3,32,2,{},nullptr,
+            [](int x,int,int)->uint32_t{return x==0||x==10?kFlagPinned:0;},
+            [](int x,int,int,int X,int,int)->Builder::Bond{return {2,(x<5)!=(X<5)?.55f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+(x<.1f?1:2));
+    }
+    b.wholeLayers=false;
+    b.sand(22000,{-.81f,.28f,-.37f},-.245f,.37f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}
+// Scrap Bank: traverse or plough a free-spreading, finite central mound. No gate.
+Scene gritbreak::scrapBank(){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Loose scrap";
+    b.s.mat[0].color[0]=.72f;b.s.mat[0].color[1]=.42f;b.s.mat[0].color[2]=.19f;
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Brittle panels";b.s.mat[1].linkBreak=.047f;
+    b.s.mat[2]=presetByKey(10)->value();b.s.matName[2]="Concrete ribs";b.s.mat[2].linkBreak=.065f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Fixed boundary";
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    // Fixed low flanks keep a genuine narrow central stock channel and open side paths.
+    for(float z:{-.235f,.235f})b.solid({.01f,.22f,z},38,22,2,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Three targets well beyond the bank; side gaps are genuine alternative lines.
+    for(unsigned i=0;i<3;++i){
+        const float x=.56f+.40f*i;
+        const float z=i==1?-.20f:.16f;
+        b.solid({x,.25f,z},5,25,20,1,{},nullptr,
+            [](int,int y,int)->uint32_t{return y==0?kFlagPinned:0;},
+            [](int,int y,int z,int,int Y,int Z)->Builder::Bond{return {1,(y/6!=Y/6||z/6!=Z/6)?.60f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+i);
+    }
+    b.wholeLayers=false;
+    b.sand(8000,{-.14f,0,-.13f},.24f,.13f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}
+// A linked cantilever over independent native receiver trays.
+Scene gritbreak::cantileverHall(bool heldTower){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Loose ballast";
+    b.s.mat[1]=presetByKey(5)->value();b.s.matName[1]="Tower lattice";b.s.mat[1].linkBreak=.16f;
+    b.s.mat[1].color[0]=.65f;b.s.mat[1].color[1]=.52f;b.s.mat[1].color[2]=.31f;
+    b.s.mat[2]=presetByKey(4)->value();b.s.matName[2]="Receiver trays";b.s.mat[2].linkBreak=.023f;
+    b.s.mat[2].color[0]=.37f;b.s.mat[2].color[1]=.67f;b.s.mat[2].color[2]=.57f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Fixed rails";
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    b.solid({-.19f,.46f,0},39,46,22,1,{},
+        [](float x,float y,float)->bool{return x<=-.33f||y>=.66f;},
+        [heldTower](int,int y,int)->uint32_t{return heldTower||y<2?kFlagPinned:0;},
+        [](int,int y,int,int,int Y,int)->Builder::Bond{return {1,(y<8)!=(Y<8)?.7f:1.f};});
+    b.s.source.resize(b.s.pos.size(),arcadeTargetFirst);
+    for(int i=0;i<2;++i){
+        b.solid({.14f,i?.14f:.38f,0},18,3,22,2,{},nullptr,
+            [](int x,int,int)->uint32_t{return x<2||x>15?kFlagPinned:0;},
+            [](int x,int,int,int X,int,int)->Builder::Bond{return {2,(x<9)!=(X<9)?.55f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+1+i);
+    }
+    b.wholeLayers=false;b.sand(5000,{.62f,0,-.36f},1.40f,.36f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}
+// A real two-coupon hydraulic stand. The broad head is ONE existing native
+// kinematic grip, not a sphere, and its contact grains do not score.
+Scene gritbreak::pressHall(){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=3;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Loose scrap";
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Brittle test beams";b.s.mat[1].linkBreak=.040f;
+    b.s.mat[1].color[0]=.65f;b.s.mat[1].color[1]=.43f;b.s.mat[1].color[2]=.19f;
+    b.s.mat[2]=presetByKey(5)->value();b.s.matName[2]="Press and fixed foundation";
+    b.s.mat[2].color[0]=.32f;b.s.mat[2].color[1]=.62f;b.s.mat[2].color[2]=.62f;
+    for(float z:{-.29f,.29f}) b.solid({0,.14f,z},52,14,4,2,{},nullptr,[](int,int,int)->uint32_t{return kFlagPinned;});
+    b.s.source.resize(b.s.pos.size(),3);
+    for(int i=0;i<2;++i){
+        b.solid({i? .27f:-.27f,.31f,0},24,4,30,1,{},nullptr,
+            [](int,int,int z)->uint32_t{return z<6||z>23?kFlagPinned:0;},
+            [](int,int,int z,int,int,int Z)->Builder::Bond{return {1,(z<15)!=(Z<15)?.55f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+i);
+    }
+    // Every head grain is driven by the same grip transform. Head contacts
+    // travel smoothly over the substeps; no target position or bond is edited.
+    b.s.grips.push_back({{0,pressTop,0},{0,0,0,1}});
+    b.solid({0,pressTop,0},51,4,12,2,{},nullptr,[](int,int,int)->uint32_t{return heldBy(0);});
+    b.s.source.resize(b.s.pos.size(),pressHeadId);
+    b.wholeLayers=false;b.sand(2400,{.63f,0,-.21f},1.38f,.21f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}
+
+
+// Editable Arcade layout v1. Units are whole centimetres, lattice dimensions
+// are grain counts at the existing 2 cm pitch; no imported mesh or GPU code.
+namespace {
+void validateArena(const gritbreak::ArenaSpec& a) {
+    using namespace gritbreak;
+    if(a.solids.size()<2||a.solids.size()+a.stock.size()>64)
+        throw std::runtime_error("Arena: expected 2-64 total objects");
+    unsigned total=0,mask=0;
+    struct Bounds { float x,y,z,X,Y,Z; };
+    std::vector<Bounds> boxes;
+    auto place=[&](Bounds b){
+        if(b.x<bayMin.x-.0001f||b.y<-.0001f||b.z<bayMin.z-.0001f||
+           b.X>bayMax.x+.0001f||b.Y>bayMax.y+.0001f||b.Z>bayMax.z+.0001f)
+            throw std::runtime_error("Arena: object outside playable bounds");
+        for(const auto& c:boxes)
+            if(b.x<c.X-.0001f&&b.X>c.x+.0001f&&b.y<c.Y-.0001f&&b.Y>c.y+.0001f&&b.z<c.Z-.0001f&&b.Z>c.z+.0001f)
+                throw std::runtime_error("Arena: overlapping initial objects");
+        // Keep the spawn clear for the widest roster collider.
+        if(b.x<start.x+.255f&&b.X>start.x-.255f&&b.y<.51f&&b.z<.255f&&b.Z>-.255f)
+            throw std::runtime_error("Arena: reserved starting lane obstructed");
+        boxes.push_back(b);
+    };
+    for(const auto& o:a.solids){
+        if(o.target< -1||o.target>2||o.material<1||o.material>3||o.support<0||o.support>3||
+           o.seam<20||o.seam>100||o.nx<2||o.nx>145||o.ny<2||o.ny>55||o.nz<2||o.nz>68||
+           o.x< -136||o.x>155||o.y<0||o.y>110||o.z< -68||o.z>68)
+            throw std::runtime_error("Arena: invalid solid dimensions or role");
+        if(o.target<0?(o.material!=3||o.support!=2):(o.material==3||o.support==2))
+            throw std::runtime_error("Arena: fixed hardware vs breakable target role");
+        if(o.support==3&&o.nz<5)throw std::runtime_error("Arena: shoulder support needs 5+ depth cells");
+        if(o.target>=0)mask|=1u<<o.target;
+        total+=unsigned(o.nx*o.ny*o.nz);
+        if(total>60000)throw std::runtime_error("Arena: 60000-grain authoring budget exceeded");
+        place({(o.x-o.nx)*.01f,(o.y-o.ny)*.01f,(o.z-o.nz)*.01f,(o.x+o.nx)*.01f,(o.y+o.ny)*.01f,(o.z+o.nz)*.01f});
+    }
+    if(std::popcount(mask)<2)throw std::runtime_error("Arena: at least two independent target groups required");
+    for(const auto& o:a.stock){
+        if(o.count<1||o.count>30000||o.x< -136||o.hiX>155||o.z< -68||o.hiZ>68||
+           o.x>155||o.hiX< -136||o.z>68||o.hiZ< -68||o.hiX-o.x<8||o.hiZ-o.z<8||o.y<0||o.y>110)
+            throw std::runtime_error("Arena: invalid stock bounds or count");
+        total+=unsigned(o.count);
+        if(total>60000)throw std::runtime_error("Arena: 60000-grain authoring budget exceeded");
+        const float loX=o.x*.01f,loZ=o.z*.01f,hiX=o.hiX*.01f,hiZ=o.hiZ*.01f;
+        const int nx=std::max(1,int((hiX-loX)/.0224f-.5f)),nz=std::max(1,int((hiZ-loZ)/.0224f-.5f));
+        const float top=o.y*.01f+.0205f+float((o.count-1)/(nx*nz))*.0144f;
+        place({loX,o.y*.01f,loZ,hiX,top,hiZ});
+    }
+}
+}
+gritbreak::ArenaSpec gritbreak::readArena(std::istream& in){
+    ArenaSpec s;std::string line;unsigned lineno=0;bool header=false,seedSeen=false,done=false;
+    // A character-level bounded read avoids allocating attacker-sized lines.
+    for(char ch;in.get(ch);){
+        if(ch!='\n'){if(line.size()>=256)throw std::runtime_error("Arena: line too long");line+=ch;continue;}
+        ++lineno;
+        if(lineno>256)throw std::runtime_error("Arena: too many lines");
+        std::istringstream row(line.substr(0,line.find('#')));row.imbue(std::locale::classic());line.clear();
+        std::string key,extra;if(!(row>>key))continue;
+        bool ok=true;
+        if(!header){int version=0;ok=key=="GRITARENA"&&bool(row>>version)&&version==1;header=ok;}
+        else if(done)ok=false;
+        else if(key=="seed"&&!seedSeen){long long seed=-1;ok=bool(row>>seed)&&seed>=0&&seed<=4294967295LL;if(ok)s.seed=static_cast<unsigned>(seed);seedSeen=ok;}
+        else if(key=="solid"){ArenaSolid o{};ok=bool(row>>o.target>>o.material>>o.support>>o.seam>>o.x>>o.y>>o.z>>o.nx>>o.ny>>o.nz);if(ok)s.solids.push_back(o);}
+        else if(key=="stock"){ArenaStock o{};ok=bool(row>>o.count>>o.x>>o.y>>o.z>>o.hiX>>o.hiZ);if(ok)s.stock.push_back(o);}
+        else if(key=="end"){done=true;}
+        else ok=false;
+        if(!ok||row>>extra)throw std::runtime_error("Arena: malformed line "+std::to_string(lineno));
+        if(s.solids.size()+s.stock.size()>64)throw std::runtime_error("Arena: too many objects");
+    }
+    if(in.bad()||!line.empty()||!header||!seedSeen||!done)throw std::runtime_error("Arena: incomplete file (final newline required)");
+    validateArena(s);return s;
+}
+void gritbreak::writeArena(std::ostream& out,const ArenaSpec& s){
+    validateArena(s);
+    // Assemble in classic locale so save/reopen is independent of machine locale.
+    std::ostringstream data;data.imbue(std::locale::classic());
+    data<<"GRITARENA 1\nseed "<<s.seed<<'\n';
+    for(const auto& o:s.solids)data<<"solid "<<o.target<<' '<<o.material<<' '<<o.support<<' '<<o.seam<<' '<<o.x<<' '<<o.y<<' '<<o.z<<' '<<o.nx<<' '<<o.ny<<' '<<o.nz<<'\n';
+    for(const auto& o:s.stock)data<<"stock "<<o.count<<' '<<o.x<<' '<<o.y<<' '<<o.z<<' '<<o.hiX<<' '<<o.hiZ<<'\n';
+    data<<"end\n";out<<data.str();
+    if(!out)throw std::runtime_error("Arena: write failed");
+}
+Scene gritbreak::authoredArena(const ArenaSpec& a){
+    validateArena(a);Builder b;b.rng.seed(a.seed);
+    b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Loose stock";
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Brittle masonry";b.s.mat[1].linkBreak=.047f;
+    b.s.mat[2]=presetByKey(10)->value();b.s.matName[2]="Concrete ribs";b.s.mat[2].linkBreak=.065f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Pinned rail";b.s.mat[3].color[0]=.2f;b.s.mat[3].color[1]=.43f;b.s.mat[3].color[2]=.47f;
+    for(const auto& o:a.solids){
+        b.solid({o.x*.01f,o.y*.01f,o.z*.01f},o.nx,o.ny,o.nz,o.material,{},nullptr,
+            [o](int,int y,int z)->uint32_t{return o.support==2||(o.support==1&&y==0)||(o.support==3&&(z<2||z>=o.nz-2))?kFlagPinned:0;},
+            [o](int,int y,int z,int,int Y,int Z)->Builder::Bond{
+                return {unsigned(o.material),(y/7!=Y/7||z/10!=Z/10)?o.seam*.01f:1.f};});
+        b.s.source.resize(b.s.pos.size(),o.target<0?3:arcadeTargetFirst+o.target);
+    }
+    b.wholeLayers=false;
+    for(const auto& o:a.stock){b.sand(o.count,{o.x*.01f,o.y*.01f,o.z*.01f},o.hiX*.01f,o.hiZ*.01f);b.s.source.resize(b.s.pos.size(),arcadeStockId);}
+    b.finishLinks();
+    return std::move(b.s);
 }

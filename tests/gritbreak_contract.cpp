@@ -4,12 +4,83 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <fstream>
+#include <sstream>
 
 using namespace gritbreak;
 static void require(bool ok,const char* why) {
     if (!ok) { std::cerr << why << '\n'; std::exit(1); }
 }
 int main() {
+    std::ifstream fixture("examples/gritbreak/relay-yard.arena");
+    require(bool(fixture),"editable fixture missing");
+    const auto author=readArena(fixture);
+    std::ostringstream saved;writeArena(saved,author);
+    std::istringstream reopened(saved.str());
+    const auto custom=authoredArena(author), customReopen=authoredArena(readArena(reopened));
+    require(custom.pos.size()==customReopen.pos.size()&&custom.source==customReopen.source&&custom.phase==customReopen.phase&&custom.groupStart==customReopen.groupStart,"authored arena roundtrip identity");
+    for(size_t i=0;i<custom.pos.size();++i){
+        auto p=custom.pos[i],q=customReopen.pos[i];
+        require(p.x==q.x&&p.y==q.y&&p.z==q.z&&p.w==q.w,"authored positions must roundtrip");
+        require(p.x-p.w>=bayMin.x-.0001f&&p.x+p.w<=bayMax.x+.0001f&&p.y-p.w>=-.001f&&p.y+p.w<=bayMax.y+.0001f&&p.z-p.w>=bayMin.z-.0001f&&p.z+p.w<=bayMax.z+.0001f,"custom original grains outside bay");
+    }
+    require(std::count(custom.source.begin(),custom.source.end(),arcadeStockId)==3400,"exact authored finite stock");
+    require(custom.links.size()==customReopen.links.size(),"custom link count drift");
+    for(size_t i=0;i<custom.links.size();++i){const auto l=custom.links[i],r=customReopen.links[i];
+        require(l.a==r.a&&l.b==r.b&&l.rest==r.rest&&l.material==r.material&&l.weaker==r.weaker,"custom links must roundtrip");
+        require(custom.source[l.a]==custom.source[l.b],"independent authored solids cannot link by proximity");
+    }
+    ArcadeScore customScore;customScore.reset(custom,false);
+    require(customScore.totalBonds[0]>0&&customScore.totalBonds[1]>0&&customScore.totalBonds[2]>0&&customScore.broken==0,"custom contract actual target denominators");
+    auto rejected=[](std::string str){try{std::istringstream in(str);readArena(in);return false;}catch(const std::runtime_error&){return true;}};
+    require(rejected(saved.str()+"solid 0 1 1 65 2 2 2 2 2 2\n"),"post-end records rejected");
+    require(rejected("GRITARENA 2\nseed 73\nend\n"),"unsupported schema rejected");
+    auto overlap=author;overlap.solids[1]=overlap.solids[0];overlap.solids[1].target=1;
+    bool bad=false;try{authoredArena(overlap);}catch(const std::runtime_error&){bad=true;}require(bad,"overlap rejected at direct construction");
+    auto budget=author;budget.stock[0].count=30000;budget.stock[1].count=30000;
+    bad=false;try{authoredArena(budget);}catch(const std::runtime_error&){bad=true;}require(bad,"oversized/overfilled stock rejected");
+    auto moved=author;moved.solids[0].x+=3;
+    const auto changed=authoredArena(moved);
+    require(changed.pos[0].x!=custom.pos[0].x&&changed.source==custom.source,"editing coordinates changes only authored geometry identity");
+    std::cout<<"Custom Relay Yard: "<<custom.pos.size()<<" native grains, "<<custom.links.size()<<" links, deterministic editable round trip; host contract passed\n";
+
+    const auto press=pressHall();
+    require(press.grips.size()==1&&press.grips[0].center.y==pressTop,"one native press grip");
+    unsigned head=0,stock=0;std::array<unsigned,2> coupons{};
+    for(size_t i=0;i<press.pos.size();++i){
+        const auto tag=press.source[i];
+        if(tag==pressHeadId){++head;require((press.phase[i]>>10&15)==1,"all head grains follow native grip");}
+        else require((press.phase[i]>>10&15)==0,"press cannot grip targets or stock");
+        if(tag==arcadeStockId)++stock;
+        if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+2)++coupons[tag-arcadeTargetFirst];
+    }
+    require(head==2448&&stock==2400&&coupons[0]==2880&&coupons[1]==2880,"authored independent finite press stock");
+    for(auto l:press.links)require(press.source[l.a]==press.source[l.b],"no press-to-target links; actual contact only");
+    require(pressHeight(pressTop,1,.2f)==pressTop&&pressHeight(pressBottom,-1,.2f)==pressBottom&&pressHeight(pressTop,0,.2f)==pressTop,"bounded stroke and idle hold");
+    ArcadeScore ps;ps.reset(press,false);
+    require(ps.totalBonds[0]>0&&ps.totalBonds[1]>0&&ps.totalBonds[2]==0,"grip hardware does not score");
+    std::cout<<"Press Hall: "<<press.pos.size()<<" native grains, "<<press.links.size()<<" links; host contract passed\n";
+
+    const auto tower=cantileverHall(), heldTower=cantileverHall(true);
+    require(tower.pos.size()==heldTower.pos.size()&&tower.pos.size()==27396&&tower.links.size()==175368&&tower.source==heldTower.source&&tower.groupStart==heldTower.groupStart,"cantilever exact geometry and identity");
+    unsigned changedPins=0,stockTower=0;std::array<unsigned,3> targetTower{};
+    for(size_t i=0;i<tower.pos.size();++i){
+        const auto& a=tower.pos[i];const auto& b=heldTower.pos[i];const auto tag=tower.source[i];
+        require(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w,"held control cannot move starting geometry");
+        if(tower.phase[i]!=heldTower.phase[i]){
+            require(tag==arcadeTargetFirst&&((tower.phase[i]^heldTower.phase[i])==kFlagPinned),"only tower pins may differ");
+            ++changedPins;
+        }
+        if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+3)++targetTower[tag-arcadeTargetFirst];
+        if(tag==arcadeStockId)++stockTower;
+    }
+    for(size_t i=0;i<tower.links.size();++i){
+        const auto& a=tower.links[i];const auto& b=heldTower.links[i];
+        require(a.a==b.a&&a.b==b.b&&a.material==b.material&&a.rest==b.rest&&a.weaker==b.weaker,"held control cannot alter links");
+        require(tower.source[a.a]==tower.source[a.b],"tower and trays communicate only through native contact");
+    }
+    require(changedPins>5000&&stockTower==5000&&targetTower[0]>10000&&targetTower[1]>1000&&targetTower[2]>1000,"finite tower and separate trays");
+    std::cout<<"Cantilever: "<<tower.pos.size()<<" particles, "<<tower.links.size()<<" links, "<<changedPins<<" held-control pin changes; host geometry passed\n";
     const auto scene=sluiceVault(), repeat=sluiceVault();
     require(scene.pos.size()==scene.vel.size() && scene.pos.size()==scene.phase.size() &&
             scene.pos.size()==scene.source.size(),"every grain needs valid identity");
@@ -173,6 +244,28 @@ int main() {
     }
     ArcadeScore binsScore;binsScore.reset(bins,true);
     require(binsScore.totalBonds[0]>50000&&binsScore.totalBonds[1]>50000&&binsScore.totalBonds[2]>1000,"twin bins independent target groups");
+    const auto silo=siloSpill(), siloHeld=siloSpill(true);
+    require(silo.pos.size()>45000&&silo.pos.size()==siloHeld.pos.size()&&silo.source==siloHeld.source&&silo.links.size()==siloHeld.links.size(),"Silo Spill matched dense native seeds");
+    require(std::count(silo.source.begin(),silo.source.end(),arcadeStockId)==22000,"finite silo stock");
+    for(size_t i=0;i<silo.pos.size();++i){
+        const auto& a=silo.pos[i];const auto& b=siloHeld.pos[i];
+        require(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w,"held gate preserves geometry");
+        require(siloHeld.phase[i]==(silo.source[i]==arcadeTargetFirst?(silo.phase[i]|kFlagPinned):silo.phase[i]),"only retainer pins differ");
+        require(a.x-a.w>=bayMin.x-.002f&&a.x+a.w<=bayMax.x+.002f&&a.y-a.w>=-.002f&&a.y+a.w<=bayMax.y+.002f&&a.z-a.w>=bayMin.z-.002f&&a.z+a.w<=bayMax.z+.002f,"silo stays within arena");
+        if(silo.source[i]==arcadeStockId)require(a.x<-.20f&&a.y>.28f,"stock starts behind raised gate");
+    }
+    ArcadeScore siloScore;siloScore.reset(silo,true);
+    require(siloScore.totalBonds[0]>8000&&siloScore.totalBonds[1]>1000&&siloScore.totalBonds[2]>1000,"gate and apron tiles real independent targets");
+    require(inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{-.2f,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.30f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeTargetFirst}),"only actual low released bulk counted in apron");
+    const auto bank=scrapBank(), bankAgain=scrapBank();
+    require(bank.source==bankAgain.source&&bank.pos.size()==bankAgain.pos.size()&&bank.links.size()==bankAgain.links.size(),"Scrap Bank repeatable finite scene");
+    require(std::count(bank.source.begin(),bank.source.end(),arcadeStockId)==8000,"Scrap Bank stock");
+    std::vector<ParticleSample> obstruction(150,{1,{.24f,.15f,0},{},.01f,0,arcadeStockId});
+    require(stockResistance(Rig::HeavyRam,{0,.155f,0},1,0,obstruction)>.1f&&
+            stockResistance(Rig::HeavyRam,{0,.155f,0},-1,0,obstruction)==0&&
+            stockResistance(Rig::HeavyRam,{0,.7f,0},1,0,obstruction)==0,"only actual ahead contacting stock obstructs in direction");
+    for(auto& g:obstruction)g.source=arcadeTargetFirst;
+    require(stockResistance(Rig::HeavyRam,{0,.155f,0},1,0,obstruction)==0,"target cells not miscounted as loose bank");
     const auto yard=arcadeYard(), yardRepeat=arcadeYard();
     require(yard.pos.size()>30000 && yard.pos.size()<50000 &&
             yard.pos.size()==yard.source.size() && yard.pos.size()==yard.phase.size() &&
