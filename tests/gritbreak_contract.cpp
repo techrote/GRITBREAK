@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <fstream>
 #include <sstream>
 
@@ -318,7 +319,7 @@ int main() {
         const auto& q=yard.pos[i];samples.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,yard.phase[i]&255u,yard.source[i]});
     }
     std::vector<uint32_t> bits((yard.links.size()+31)/32);
-    std::vector<size_t> rail,target0,target1;
+    std::vector<size_t> rail,target0,target1,target2;
     for(size_t i=0;i<yard.links.size();++i){
         const auto& l=yard.links[i];const auto tag=yard.source[l.a];
         require(yard.source[l.b]==tag,"no scripted cross-wall link");
@@ -327,6 +328,7 @@ int main() {
         if(((yard.phase[l.a]&kFlagPinned)&&(yard.phase[l.b]&kFlagPinned)))continue;
         if(tag==arcadeTargetFirst)target0.push_back(i);
         if(tag==arcadeTargetFirst+1)target1.push_back(i);
+        if(tag==arcadeTargetFirst+2)target2.push_back(i);
     }
     require(std::all_of(weakArc.begin(),weakArc.end(),[](unsigned n){return n>1000;})&&
             std::all_of(pinsArc.begin(),pinsArc.end(),[](unsigned n){return n>100;}),"grounded seam-bearing independent targets");
@@ -361,6 +363,59 @@ int main() {
     require(arc.result==ArcadeResult::Invalid,"duplicate/missing stable identity invalidates observation");
     arc.reset(yard,false);arc.observe(yard,samples,{},.1f);
     require(arc.result==ArcadeResult::Invalid,"missing native link bitmap cannot score");
+    // Optional timed-contract combo credit uses first physical threshold
+    // crossings; it does not change the existing win predicate or ranking.
+    require(chainThreshold(0)==0&&chainThreshold(1)==1&&chainThreshold(10)==1&&chainThreshold(11)==2,
+            "chain threshold rounds upwards, not to zero");
+    // Keep native target coordinates unchanged so this arm cannot accidentally
+    // clear the normal contract on the way to the three-event score.
+    for(auto& g:samples){const auto& q=yard.pos[g.id-1];g.position={q.x,q.y,q.z};g.velocity={};}
+    auto fracturePrefix=[&](const std::vector<size_t>& links,unsigned n){
+        for(unsigned k=0;k<n;++k){const auto i=links[k];bits[i/32]|=1u<<(i%32);}
+    };
+    require(target2.size()==arc.totalBonds[2],"third target exact denominator");
+    arc.reset(yard,false);std::fill(bits.begin(),bits.end(),0);
+    fracturePrefix(target0,chainThreshold(arc.totalBonds[0])-1);
+    for(auto i:rail)bits[i/32]|=1u<<(i%32);
+    arc.observe(yard,samples,bits,.5f);
+    require(arc.chainGroups==0&&arc.bestChain==0&&arc.chainBonus==0,"subthreshold and non-scoring rails no chain");
+    fracturePrefix(target0,chainThreshold(arc.totalBonds[0]));
+    arc.observe(yard,samples,bits,1.f);
+    require(arc.chainGroups==1&&arc.chainLength==1&&arc.bestChain==1&&arc.chainBonus==0,"first target only seeds chain");
+    arc.observe(yard,samples,bits,1.f);
+    require(arc.chainLength==1&&arc.chainBonus==0,"same-time repeats never duplicate credit");
+    fracturePrefix(target0,static_cast<unsigned>(target0.size()));
+    arc.observe(yard,samples,bits,2.f);
+    require(arc.lastChainTime==1.f&&arc.chainLength==1,"further breakage in an already credited target cannot refresh chain");
+    fracturePrefix(target1,chainThreshold(arc.totalBonds[1]));
+    arc.observe(yard,samples,bits,4.f);
+    require(arc.chainGroups==3&&arc.chainLength==2&&arc.bestChain==2&&arc.chainBonus==50,"inclusive 3s second-target chain");
+    arc.observe(yard,samples,bits,7.1f);
+    require(arc.chainLength==0&&arc.bestChain==2&&arc.chainBonus==50,"expired window preserves best and earned bonus");
+    fracturePrefix(target2,chainThreshold(arc.totalBonds[2]));
+    arc.observe(yard,samples,bits,8.f);
+    require(arc.chainGroups==7&&arc.chainLength==1&&arc.bestChain==2&&arc.chainBonus==50&&arc.result==ArcadeResult::Active,
+            "late third target starts new chain; normal contract still requires movement");
+    arc.observe(yard,samples,bits,7.f);
+    require(arc.result==ArcadeResult::Invalid&&arc.chainBonus==50,"stale time rejected without new credit");
+    arc.reset(yard,false);arc.observe(yard,samples,bits,1.f);
+    require(arc.chainGroups==7&&arc.bestChain==3&&arc.chainBonus==150,"simultaneous physical target burst bounded");
+    arc.observe(yard,samples,bits,1.1f);
+    require(arc.chainBonus==150,"all-on repeated burst cannot multiply score");
+    auto reordered=samples;std::reverse(reordered.begin(),reordered.end());
+    arc.reset(yard,false);arc.observe(yard,reordered,bits,1.f);
+    require(arc.chainGroups==7&&arc.bestChain==3&&arc.chainBonus==150,"sample enumeration cannot influence qualified burst");
+    auto clearedBits=bits;std::fill(clearedBits.begin(),clearedBits.end(),0);
+    arc.observe(yard,samples,clearedBits,2.f);
+    require(arc.result==ArcadeResult::Invalid&&arc.chainBonus==150,"stale fracture mask rejected without score change");
+    arc.reset(yard,true);arc.observe(yard,samples,bits,1.f);
+    require(arc.chainGroups==7&&arc.bestChain==3&&arc.chainBonus==0&&arc.result==ArcadeResult::Active,"free practice cannot earn contract bonus");
+    arc.reset(yard,false);
+    require(arc.chainGroups==0&&arc.chainLength==0&&arc.bestChain==0&&arc.chainBonus==0&&arc.lastObservation==0.f,
+            "fresh reset clears combo and observation history");
+    arc.observe(yard,samples,bits,std::numeric_limits<float>::quiet_NaN());
+    require(arc.result==ArcadeResult::Invalid&&arc.chainGroups==0,"nonfinite elapsed rejects scoring");
+    std::cout<<"Arcade chain bonus: 17 threshold, timing, monotonicity, uniqueness, mode and reset checks passed\n";
     std::cout<<"Arcade Yard: "<<yard.pos.size()<<" actual starting grains, "<<yard.links.size()
              <<" native links, "<<arc.total<<" eligible target bonds, "<<arc.required
              <<" threshold, "<<targets[0]<<"/"<<targets[1]<<"/"<<targets[2]<<" movable target grains; host contract passed\n";

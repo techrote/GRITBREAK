@@ -59,3 +59,7 @@ Operate a separate wide hydraulic platen rather than another rolling sphere. Q l
 
 ### Editable arcade layouts (draft)
 Copy and edit [Relay Yard](examples/gritbreak/relay-yard.arena), then launch the standalone evaluator with `--arena "path.arena"`. See [the versioned format and controls](docs/GRITBREAK-BUILD.md#custom-native-arenas-draft). Relay Yard has now passed the real CUDA idle/drive/timed-contract witness three times. Other edited layouts still need individual native validation; the file format is not an interactive editor.
+
+### Optional destruction chains (draft)
+
+Arcade arenas now reward distinct target groups whose eligible bond damage reaches 10% within 3 simulated seconds of one another. Chains earn up to 150 run-local bonus points on top of the unchanged destruction contract conditions; free-smash previews chain lengths for practice but earns no contract bonus. The HUD shows the live/best chain. CPU score semantics qualified; Windows/CUDA gameplay and display at this head remain open.

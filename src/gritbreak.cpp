@@ -136,7 +136,8 @@ void ArcadeScore::reset(const Scene& scene,bool free) {
 void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sample,
                           std::span<const uint32_t> bits,float elapsed) {
     if(result!=ArcadeResult::Active)return;
-    if(bits.size()!=(scene.links.size()+31)/32||sample.size()!=scene.pos.size()||!required){
+    if(bits.size()!=(scene.links.size()+31)/32||sample.size()!=scene.pos.size()||!required||
+       !std::isfinite(elapsed)||elapsed<lastObservation){
         result=ArcadeResult::Invalid;return;
     }
     std::vector<uint8_t> seen(scene.pos.size());
@@ -171,6 +172,21 @@ void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sam
     for(unsigned i=0;i<arcadeTargetCount;++i)if(damaged[i]<brokenBonds[i]){
         result=ArcadeResult::Invalid;return;
     }
+    // Only a newly crossed physical, eligible group threshold qualifies. A
+    // simultaneous observation is a burst, not evidence of sequential contact.
+    // Validated elapsed time and monotone native fracture counts prevent replays
+    // of old observations from creating credit. No dependence on sample order.
+    if(chainLength&&elapsed-lastChainTime>arcadeChainWindow)chainLength=0;
+    for(unsigned i=0;i<arcadeTargetCount;++i){
+        const unsigned bit=1u<<i;
+        if(!totalBonds[i]||(chainGroups&bit)||damaged[i]<chainThreshold(totalBonds[i]))continue;
+        chainGroups|=bit;
+        if(!freeSmash)chainBonus+=arcadeChainUnit*chainLength;
+        ++chainLength;
+        lastChainTime=elapsed;
+        bestChain=std::max(bestChain,chainLength);
+    }
+    lastObservation=elapsed;
     movedGrains=moved;brokenBonds=damaged;broken=count;moving=active;stock=loose;
     if(!freeSmash){
         const auto displaced=moved[0]+moved[1]+moved[2];

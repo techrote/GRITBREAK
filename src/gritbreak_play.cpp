@@ -297,7 +297,10 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         b.text(bx,y+12,std::wstring(r.level==14?L"PLATEN  ":r.rig==Rig::BroadRoller?L"BROAD ROLLER  ":r.rig==Rig::HighStriker?L"HIGH STRIKER  ":L"HEAVY RAM  ")+(r.level==14?decimal(r.platen*100)+L" cm":decimal(std::hypot(r.driver.velocity.x,r.driver.velocity.z))+L" m/s"),RGB(156,218,221),14,FW_BOLD);
         b.text(bx,y+36,((r.level==9||r.level==10||r.level==11)?L"LIFT "+decimal((r.driver.position.y-profile(r.rig).radius)*100)+L"cm  /  MOVING ":L"MOVING >0.15 m/s   ")+std::to_wstring(ar.moving),RGB(205,221,221),14);
         b.text(bx,y+58,r.level==12?L"STOCK LOAD  "+std::to_wstring(int(r.stockLoad*100))+L"%":r.level==11?L"APRON STOCK  "+std::to_wstring(r.apronStock):L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
-        b.text(bx,y+78,L"NATIVE GRAINS   "+std::to_wstring(r.sample.size()),RGB(135,172,175),12);
+        const auto chainText=ar.freeSmash?L"PRACTICE x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain):
+            L"CHAIN x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain)+L" +"+std::to_wstring(ar.chainBonus);
+        b.text(bx,y+78,L"GRAINS "+std::to_wstring(r.sample.size())+L"  /  "+chainText,
+            ar.chainLength>1?RGB(240,194,99):RGB(135,172,175),12,ar.chainLength>1?FW_BOLD:FW_NORMAL);
         return;
     }
     auto state=r.driver.result;
@@ -589,12 +592,19 @@ int arenaWitness(const std::filesystem::path& path){
             out<<"arm "<<arm<<" ticks "<<r.ticks<<" grain "<<r.sample.size()<<" link "<<r.scene.links.size()
                <<" broken "<<a.broken<<"/"<<a.required<<" per-target "<<a.brokenBonds[0]<<","<<a.brokenBonds[1]<<","<<a.brokenBonds[2]
                <<" moved "<<m.moved<<" stock "<<a.stock<<" bad "<<r.sim.stats().badParticles<<" state "<<int(a.result)
+               <<" chain-groups "<<a.chainGroups<<" peak "<<a.bestChain<<" bonus "<<a.chainBonus
                <<" elapsed-ms "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begun).count()<<std::endl;
             ok &= a.stock==expectedStock&&r.sim.stats().badParticles==0&&r.sample.size()==original.pos.size();
+            // Observe the real score readout; don't force a combo in the existing
+            // completion fixture, since contact order is nondeterministic.
+            ok &= a.bestChain<=arcadeTargetCount&&a.chainBonus<=3*arcadeChainUnit;
+            if(arm!=2)ok &= a.chainBonus==0;
+            if(arm==0)ok &= a.chainGroups==0&&a.bestChain==0;
             ok &= arm==2?a.result==ArcadeResult::Cleared:a.result==ArcadeResult::Active;
             render(b,r,false,true);ok &= b.save("arena-arm"+std::to_string(arm)+".bmp");
             r.reset();
-            ok &= r.paused&&r.ticks==0&&r.arcade.broken==0&&r.driver.position.x==start.x;
+            ok &= r.paused&&r.ticks==0&&r.arcade.broken==0&&r.driver.position.x==start.x
+                &&r.arcade.chainGroups==0&&r.arcade.bestChain==0&&r.arcade.chainBonus==0;
         }
         ok &= arms[1].broken>arms[0].broken+500&&arms[1].moved>arms[0].moved+100&&arms[0].broken<100;
         r.selectRig(Rig::BroadRoller);

@@ -61,10 +61,19 @@ Scene tailingsVault(bool wet=true);
 inline constexpr uint32_t arcadeTargetFirst=20, arcadeTargetCount=3, arcadeStockId=23;
 inline constexpr float arcadeMovedDistance=.08f, arcadeDuration=90.f;
 inline constexpr unsigned arcadeTargetPercent=24;
+// Optional arcade bonus: first 10% fracture in each eligible target group,
+// within 3 simulated seconds of the preceding qualification. No causal claim.
+inline constexpr float arcadeChainWindow=3.f;
+inline constexpr unsigned arcadeChainUnit=50;
+inline constexpr unsigned chainThreshold(unsigned bonds){return bonds/10u+(bonds%10u!=0);}
 enum class ArcadeResult { Active, Cleared, Expired, Invalid };
 struct ArcadeScore {
     std::array<unsigned,arcadeTargetCount> totalBonds{}, brokenBonds{}, targetGrains{}, movedGrains{};
     unsigned total=0, broken=0, moving=0, stock=0, required=0;
+    // The mask can gain each target bit only once per reset. Practice tracks
+    // the same events but cannot earn destruction contract bonus points.
+    unsigned chainGroups=0, chainLength=0, bestChain=0, chainBonus=0;
+    float lastChainTime=0.f,lastObservation=0.f;
     bool freeSmash=false;
     ArcadeResult result=ArcadeResult::Active;
     void reset(const Scene&,bool free);
