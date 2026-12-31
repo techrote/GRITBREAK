@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "gritbreak.h"
 #include "cancel.h"
 #include "catalog.h"
 #include "flesh.h"
@@ -463,4 +464,263 @@ Scene buildScene(Preset preset, uint32_t grains, uint32_t seed, bool packWall, b
         preset == Preset::Mud ? presetByKey(13)->stepsFor(R) :
         preset == Preset::Flesh ? presetByKey(16)->stepsFor(R) : 20;
     return std::move(b.s);
+}
+
+// Sluice Vault uses the same lattice and colored native link passes as Shatter.
+// A pinned outer jamb can hold the cold start without pinning the center.
+Scene gritbreak::sluiceVault() {
+    Builder b;
+    b.s.boxMin=bayMin; b.s.boxMax=bayMax;
+    b.s.ground=true; b.s.substeps=24;
+    b.s.matCount=4;
+    b.s.mat[0]=presetByKey(4)->value(); b.s.matName[0]="Sluice wall";
+    b.s.mat[0].color[0]=.53f; b.s.mat[0].color[1]=.29f; b.s.mat[0].color[2]=.20f;
+    b.s.mat[0].linkBreak=.047f;
+    b.s.mat[1]=presetByKey(5)->value(); b.s.matName[1]="Cargo core";
+    b.s.mat[1].color[0]=.98f; b.s.mat[1].color[1]=.66f; b.s.mat[1].color[2]=.20f;
+    b.s.mat[1].density=1.45f; b.s.mat[1].friction=.21f;
+    b.s.mat[2]=presetByKey(5)->value(); b.s.matName[2]="Iron rails";
+    b.s.mat[2].color[0]=.12f; b.s.mat[2].color[1]=.48f; b.s.mat[2].color[2]=.49f;
+    b.s.mat[3]=presetByKey(1)->value(); b.s.matName[3]="Scree";
+    b.s.mat[3].color[0]=.37f; b.s.mat[3].color[1]=.32f; b.s.mat[3].color[2]=.27f;
+    b.solid({0,.31f,0},5,31,65,0,{},nullptr,
+        [](int,int y,int z)->uint32_t { return y==0 || z<2 || z>62 ? kFlagPinned : 0; },
+        [](int,int y,int z,int,int Y,int Z) -> Builder::Bond {
+            // Thin mortar planes create meaningful fracture lines, not pre-cut chunks.
+            return {0, (y/7!=Y/7 || (z+(y/7%2)*5)/10!=(Z+(Y/7%2)*5)/10) ? .63f : 1.f};
+        });
+    b.rough();
+    b.s.source.resize(b.s.pos.size(),1);
+    b.solid({.55f,.132f,0},13,13,13,1,{},sphere);
+    b.round();
+    b.s.source.resize(b.s.pos.size(),cargoId);
+    const auto pin=[](int,int,int)->uint32_t { return kFlagPinned; };
+    for (float z : {-.665f,.665f})
+        b.solid({.08f,.09f,z},145,9,2,2,{},nullptr,pin);
+    for (float z : {-.36f,.36f})
+        b.solid({1.285f,.075f,z},23,7,2,2,{},nullptr,pin);
+    b.solid({1.505f,.115f,0},2,11,37,2,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // A shallow shoulder of loose stock leaves the centerline unobstructed.
+    b.sand(300, {-.72f,0,-.60f},-.22f,-.32f);
+    b.sand(300, {-.72f,0,.32f},-.22f,.60f);
+    b.s.source.resize(b.s.pos.size(),4);
+    b.finishLinks();
+    return std::move(b.s);
+}
+
+// Catchhouse is a loading platform feeding a real suspended, corner-pinned fabric
+// cradle. The same swept ram runs on its elevated service rail. No scripted cargo
+// relocation or trigger-only collection.
+Scene gritbreak::catchhouseVault(bool withNet) {
+    Builder b;
+    b.s.boxMin=bayMin; b.s.boxMax=bayMax;
+    b.s.ground=true; b.s.substeps=24;
+    b.s.matCount=4;
+    b.s.mat[0]=presetByKey(4)->value(); b.s.matName[0]="Crushable stop";
+    b.s.mat[0].color[0]=.66f; b.s.mat[0].color[1]=.29f; b.s.mat[0].color[2]=.14f;
+    b.s.mat[0].linkBreak=.035f;
+    b.s.mat[1]=presetByKey(5)->value(); b.s.matName[1]="Cargo core";
+    b.s.mat[1].color[0]=.99f; b.s.mat[1].color[1]=.69f; b.s.mat[1].color[2]=.19f;
+    b.s.mat[1].density=1.2f; b.s.mat[1].friction=.42f;
+    b.s.mat[2]=presetByKey(5)->value(); b.s.matName[2]="Steel stage";
+    b.s.mat[2].color[0]=.20f; b.s.mat[2].color[1]=.33f; b.s.mat[2].color[2]=.36f;
+    b.s.mat[3]=presetByKey(3)->value(); b.s.matName[3]="Recovery fabric";
+    b.s.mat[3].color[0]=.12f; b.s.mat[3].color[1]=.68f; b.s.mat[3].color[2]=.56f;
+    b.s.mat[3].linkStiffness=1.1e7f; b.s.mat[3].linkBreak=.40f;
+    b.s.mat[3].friction=.72f; b.s.mat[3].linkDamping=.72f;
+    const auto pin=[](int,int,int)->uint32_t { return kFlagPinned; };
+    // Physical shelf, rail posts and low side rails (not a hidden rigid floor under the net).
+    b.solid({-.58f,.39f,0},61,3,35,2,{},nullptr,pin);
+    for(float x:{-1.12f,-.12f})for(float z:{-.31f,.31f})
+        b.solid({x,.20f,z},4,19,4,2,{},nullptr,pin);
+    for(float x:{.06f,1.38f}) for(float z:{-.50f,.50f})
+        b.solid({x,.15f,z},4,14,4,2,{},nullptr,pin);
+    // Open-bottom crib: three elevated, narrow physical rim rails arrest runaway
+    // cargo but cannot catch it if the suspended cloth is absent.
+    // Low leading sill sits below the shelf: cargo clears it on the way down
+    // but cannot roll backwards off the sagging fabric.
+    b.solid({.06f,.27f,0},2,6,45,2,{},nullptr,pin);
+    b.solid({1.28f,.38f,0},3,10,45,2,{},nullptr,pin);
+    for(float z:{-.45f,.45f})
+        b.solid({.72f,.38f,z},57,10,3,2,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // A light brittle lip makes the loading edge identifiable and physically disruptable.
+    b.solid({.035f,.455f,0},2,3,13,0,{},nullptr,
+        [](int,int y,int)->uint32_t{return y==0?kFlagPinned:0;});
+    b.s.source.resize(b.s.pos.size(),1);
+    b.solid({-.22f,.506f,0},9,9,9,1,{},sphere);
+    b.round();
+    b.s.source.resize(b.s.pos.size(),cargoId);
+    if(withNet){
+        b.cloth({.72f,netHeight,0},67,51,3);
+        b.s.source.resize(b.s.pos.size(),netId);
+    }
+    b.finishLinks();
+    return std::move(b.s);
+}
+
+// Same seed/identity in the material-law comparison. No fake sticky collision
+// on the driver: the native Mud model acts between actual tailings particles.
+Scene gritbreak::tailingsVault(bool wet) {
+    Builder b;
+    b.s.boxMin=bayMin; b.s.boxMax=bayMax;
+    b.s.ground=true; b.s.substeps=24; b.s.matCount=4;
+    b.s.mat[0]=presetByKey(4)->value(); b.s.matName[0]="Tailings stop";
+    b.s.mat[0].linkBreak=.025f;
+    b.s.mat[1]=presetByKey(5)->value(); b.s.matName[1]="Salvage";
+    b.s.mat[1].color[0]=.99f; b.s.mat[1].color[1]=.69f; b.s.mat[1].color[2]=.19f;
+    b.s.mat[1].density=1.2f; b.s.mat[1].friction=.32f;
+    b.s.mat[2]=presetByKey(5)->value(); b.s.matName[2]="Steel lock";
+    b.s.mat[2].color[0]=.18f; b.s.mat[2].color[1]=.46f; b.s.mat[2].color[2]=.46f;
+    b.s.mat[3]=presetByKey(wet?13:1)->value(); b.s.matName[3]=wet?"Cohesive tailings":"Dry tailings";
+    // Steel walls are pinned native grains, not colored diagram collision.
+    const auto pin=[](int,int,int)->uint32_t {return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.10f,z},145,10,2,2,{},nullptr,pin);
+    for(float z:{-.51f,.42f})b.solid({1.26f,.09f,z},24,9,2,2,{},nullptr,pin);
+    b.solid({1.505f,.115f,-.04f},2,11,47,2,{},nullptr,pin);
+    // Real guiding curb at the outside of the clean lane; leave open access to the brown bed.
+    b.solid({.30f,.055f,-.53f},81,5,2,2,{},nullptr,pin);
+    b.solid({.18f,.085f,-.16f},77,8,2,2,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    b.solid({-.18f,.055f,-.32f},2,5,9,0,{},nullptr,
+        [](int,int y,int)->uint32_t{return y==0?kFlagPinned:0;});
+    b.s.source.resize(b.s.pos.size(),1);
+    b.solid({-.50f,.102f,-.32f},9,9,9,1,{},sphere);b.round();
+    b.s.source.resize(b.s.pos.size(),cargoId);
+    const size_t first=b.s.pos.size();
+    b.packed(1250,{.12f,0,-.14f},.72f,.14f);
+    for(size_t i=first;i<b.s.phase.size();++i)b.s.phase[i]=(b.s.phase[i]&~255u)|3;
+    b.s.source.resize(b.s.pos.size(),tailingsId);
+    b.finishLinks();
+    return std::move(b.s);
+}
+
+// Arcade Yard: three individually tagged native weak-seamed walls. Separate
+// lattices meet debris only through ordinary contact; no hidden trigger kills.
+Scene gritbreak::arcadeYard() {
+    Builder b;
+    b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;
+    b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Scree";
+    b.s.mat[0].color[0]=.44f;b.s.mat[0].color[1]=.37f;b.s.mat[0].color[2]=.29f;
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Brittle masonry";
+    b.s.mat[1].linkBreak=.047f;
+    b.s.mat[2]=presetByKey(10)->value();b.s.matName[2]="Concrete ribs";
+    b.s.mat[2].linkBreak=.065f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Pinned rail";
+    b.s.mat[3].color[0]=.20f;b.s.mat[3].color[1]=.43f;b.s.mat[3].color[2]=.47f;
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Ground-supported independent panels. Side lanes remain usable.
+    // First two walls are broad and staggered, third is taller/narrower.
+    for(unsigned lane=0;lane<arcadeTargetCount;++lane){
+        const float x=lane==0?-.34f:lane==1?.25f:.89f;
+        const int ny=lane==2?42:34;
+        const int nz=lane==2?33:47;
+        const float z=lane==0?-.10f:lane==1?.10f:0.f;
+        const unsigned mat=lane==2?2:1;
+        b.solid({x,.01f*(ny),z},5,ny,nz,mat,{},nullptr,
+            [](int,int y,int)->uint32_t{return y==0?kFlagPinned:0;},
+            [mat](int,int y,int z,int,int Y,int Z)->Builder::Bond{
+                return {mat,(y/7!=Y/7||(z+(y/7%2)*5)/10!=(Z+(Y/7%2)*5)/10)?.65f:1.f};
+            });
+        b.rough();
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+lane);
+    }
+    // Finite loose stock in the gaps: each physical hit can spill real debris
+    // into an adjacent wall or heave the stock up. No scripted spawn or cull.
+    b.wholeLayers=false;
+    b.sand(2500,{-.24f,0,-.40f},.15f,.40f);
+    b.sand(2500,{.35f,0,-.40f},.79f,.40f);
+    b.sand(2500,{1.00f,0,-.53f},1.47f,.53f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();
+    return std::move(b.s);
+}
+
+// Transfer works: a weak suspended carrier above an independent brittle receiver.
+// Falling native solids and stock, not a timed event, do the secondary work.
+Scene gritbreak::transferWorks(bool downstream,bool heldCarrier){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Bulk shot";
+    b.s.mat[0].color[0]=.61f;b.s.mat[0].color[1]=.42f;b.s.mat[0].color[2]=.21f;
+    b.s.mat[1]=presetByKey(5)->value();b.s.matName[1]="Carrier steel";
+    b.s.mat[1].linkBreak=.12f;
+    b.s.mat[2]=presetByKey(4)->value();b.s.matName[2]="Brittle receiver";
+    b.s.mat[2].linkBreak=.023f;b.s.mat[2].color[0]=.48f;b.s.mat[2].color[1]=.59f;b.s.mat[2].color[2]=.55f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Fixed gantry";
+    b.s.mat[3].color[0]=.20f;b.s.mat[3].color[1]=.33f;b.s.mat[3].color[2]=.40f;
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    // Side rails and support towers cannot be struck through the center lane.
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    for(float z:{-.46f,.46f})b.solid({-.68f,.40f,z},5,39,5,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Perimeter-supported breakaway slab with a weaker upstream seam.
+    // The same solid lattice has pinned and unpinned grains; no detach script.
+    // Align the Tripworks carrier and stock nearer the independent receiving tiles.
+    const float feedOffset=downstream?.26f:0.f;
+    b.solid({-.04f+feedOffset,.70f,0},57,7,43,1,{},nullptr,
+        [heldCarrier](int x,int,int z)->uint32_t{return heldCarrier||x<8||x>49||z<5||z>37?kFlagPinned:0;},
+        [](int x,int,int,int X,int,int)->Builder::Bond{
+            return {1,(x<11)!=(X<11)?.75f:1.f};});
+    b.s.source.resize(b.s.pos.size(),arcadeTargetFirst);
+    // Two independent supported receiver trays below the carrier.
+    // Their upper bounds are well below a fully raised striker.
+    for(unsigned i=0;i<2;++i){
+        if(downstream&&i){
+            // Three short independently supported tiles catch the measured
+            // descending stream. A centered sacrificial seam concentrates the load, with
+            // no changed material coefficient or scripted support release.
+            for(float z:{-.24f,0.f,.24f})
+                b.solid({.70f,.30f,z},13,3,12,2,{},
+                    [](float x,float y,float)->bool{return std::abs(x)>.51f||y<.5f;},
+                    [](int x,int,int)->uint32_t{return x<2||x>10?kFlagPinned:0;},
+                    [](int x,int,int,int X,int,int)->Builder::Bond{return {2,(x<6)!=(X<6)?.60f:1.f};});
+        }else b.solid({i?.32f:-.23f,.30f,0},26,5,37,2,{},nullptr,
+            [](int x,int,int z)->uint32_t{return x==0||x==25||z<3||z>33?kFlagPinned:0;},
+            [](int,int y,int z,int,int Y,int Z)->Builder::Bond{
+                return {2,(y/6!=Y/6||z/8!=Z/8)?.60f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+1+i);
+    }
+    b.wholeLayers=false;
+    b.sand(6500,{-.50f+feedOffset,.785f,-.35f},.47f+feedOffset,.35f);
+    b.sand(1000,{.78f,0,-.48f},1.37f,.48f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}
+Scene gritbreak::twinBins(bool heldSecond){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=4;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Bulk shot";
+    b.s.mat[0].color[0]=.61f;b.s.mat[0].color[1]=.42f;b.s.mat[0].color[2]=.21f;
+    b.s.mat[1]=presetByKey(5)->value();b.s.matName[1]="Carrier steel";b.s.mat[1].linkBreak=.12f;
+    b.s.mat[2]=presetByKey(4)->value();b.s.matName[2]="Brittle receiver";
+    b.s.mat[2].linkBreak=.023f;b.s.mat[2].color[0]=.48f;b.s.mat[2].color[1]=.59f;b.s.mat[2].color[2]=.55f;
+    b.s.mat[3]=presetByKey(5)->value();b.s.matName[3]="Fixed gantry";
+    b.s.mat[3].color[0]=.20f;b.s.mat[3].color[1]=.33f;b.s.mat[3].color[2]=.40f;
+    const auto pin=[](int,int,int)->uint32_t{return kFlagPinned;};
+    for(float z:{-.65f,.65f})b.solid({.08f,.045f,z},143,4,2,3,{},nullptr,pin);
+    b.s.source.resize(b.s.pos.size(),3);
+    // Separate elevated steel bins with identical geometry and two finite loose loads.
+    // A central gap allows a controlled second charge, rather than an event trigger.
+    for(int i=0;i<2;++i){
+        const float cx=i?.82f:-.43f;
+        b.solid({cx,.70f,0},57,7,43,1,{},nullptr,
+            [i,heldSecond](int x,int,int z)->uint32_t{return (heldSecond&&i==1)||x<8||x>49||z<5||z>37?kFlagPinned:0;},
+            [](int x,int,int,int X,int,int)->Builder::Bond{return {1,(x<11)!=(X<11)?.75f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+i);
+    }
+    // Actual separate lower contact tiles, with opposed shoulders and weak centre seam.
+    for(float cx:{.31f,1.34f})for(float z:{-.24f,0.f,.24f})
+        b.solid({cx,.30f,z},13,3,12,2,{} ,
+            [](float x,float y,float)->bool{return std::abs(x)>.51f||y<.5f;},
+            [](int x,int,int)->uint32_t{return x<2||x>10?kFlagPinned:0;},
+            [](int x,int,int,int X,int,int)->Builder::Bond{return {2,(x<6)!=(X<6)?.60f:1.f};});
+    b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+2);
+    b.wholeLayers=false;
+    b.sand(6500,{-.89f,.785f,-.35f},.08f,.35f);
+    b.sand(6500,{.36f,.785f,-.35f},1.33f,.35f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
 }

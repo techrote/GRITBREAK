@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.29)
+project(GritWitness LANGUAGES CXX CUDA)
+find_package(CUDAToolkit REQUIRED)
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+add_executable(witness witness.cpp ../../src/sim.cu ../../src/scene.cpp ../../src/fatal.cpp ../../src/gritbreak.cpp)
+target_include_directories(witness PRIVATE ../../src)
+target_compile_features(witness PRIVATE cxx_std_20 cuda_std_20)
+target_compile_options(witness PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-use_fast_math -Xcompiler=/Zc:preprocessor -Xcompiler=/EHsc>)
+target_link_libraries(witness PRIVATE CUDA::cudart_static)
+
+
+if(WIN32)
+    add_executable(gritbreak-play WIN32 ../../src/gritbreak_play.cpp ../../src/gritbreak.cpp ../../src/sim.cu ../../src/scene.cpp ../../src/fatal.cpp)
+    target_include_directories(gritbreak-play PRIVATE ../../src)
+    target_compile_features(gritbreak-play PRIVATE cxx_std_20 cuda_std_20)
+    target_compile_options(gritbreak-play PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-use_fast_math -Xcompiler=/Zc:preprocessor -Xcompiler=/EHsc>)
+    target_link_libraries(gritbreak-play PRIVATE CUDA::cudart_static user32 gdi32)
+endif()

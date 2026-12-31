@@ -1,21 +1,43 @@
 # GRITBREAK
 
-**Roll a heavy magnetic demolition sphere into industrial vaults. Break the right supports, route the rubble, and bring the salvage home.**
+**Unleash arcade-scale demolition with a roster of industrial machines and handcrafted destructible arenas.**
 
-GRITBREAK is a planned Windows physics puzzle game built on [Granularity](https://github.com/msa206/Granularity). This checkout contains the original working simulation and VFX editor plus the game design. **The GRITBREAK game mode is not yet implemented.** Existing downloads and controls in the [Granularity guide](GRANULARITY.md) are for the simulator, not the game.
+**Development direction (30 Dec 2026):** [Arcade mega-destruction epic and roadmap](docs/GRITBREAK-EPIC.md) · [Tracking issue #2](https://github.com/techrote/GRITBREAK/issues/2). Huge native structural cascades, moving piles, distinct machine handling and repeatable arenas are the next milestones. The working three-vault foundation remains selectable as Legacy. Draft Arcade Yard now has actual native fracture and a destruction contract; three selectable native swept-contact rigs are now available; additional arenas and other machine types remain design goals.
+
+GRITBREAK is a Windows physics puzzle project built on [Granularity](https://github.com/msa206/Granularity). The Sluice Vault milestone includes a compact standalone native CUDA Windows game and an opt-in game mode in the original Vulkan viewer; hands-on qualification of both entry points remains open. Existing downloads in the [Granularity guide](GRANULARITY.md) are for the simulator, not GRITBREAK.
+
+For the standalone game, build and run `gritbreak-play.exe` (see [Build and validation](docs/GRITBREAK-BUILD.md)). Press **Enter** to start/pause; **WASD / arrows** steer at precision throttle, **Shift** enables full impact boost, **Space** brakes, **E / Q** raise/lower the ram, **Tab** switches between oblique and overhead survey views, **R** restores the paused authored vault, and **1 / 2 / 3** select Sluice Vault / Catchhouse / Tailings Lock; **4** selects Arcade Yard and **F** switches between a fresh timed destruction contract and free-smash; **5/6/7** select Heavy Ram, Broad Roller or High Striker (each selection starts a fresh paused run). The window pauses when it loses focus. The game draws actual CUDA particle positions, not canned fracture effects.
+
+Alternatively, start the source-built original viewer with `sand-sim.exe --gritbreak 1 --low-memory 1`. Use **WASD / arrows** to drive the ram, **Space** to brake, and **R** to retry. Fracture the vault partition, push the gold cargo into the teal receiver, then back off and let it settle. This first room uses shunting, not magnetic towing. Launch without `--gritbreak` for the unchanged editor entry point.
 
 ## The game
 
-In a compact vault, survey the walls, braces, deposit bay and debris traps. Build up speed, make an impact, then steer through what is actually left. A clean low strike drops a gate into a catch net; an eager high strike knocks debris into the only good exit. Use a short magnetic tow to collect intact cargo and return it to the marked receiver. Use the same sphere to smash and recover: this is a driving-and-salvage puzzle, not a fixed launcher or a particle-demo playlist.
+**Arcade Yard (draft):** Break 42,178 of 175,739 eligible structure bonds (24%), damage at least two independent walls and displace at least 100 original target grains in 90 simulated seconds. A straight low pass leaves upper courses standing; reverse, raise the ram, steer and hit again. Free-smash has no timed objective, counts real fracture and can be resumed after a reset. The yard starts with 32,698 true simulated grains, including 7,500 finite loose grains. A sampled native offscreen trial reached 44,090 broken target bonds and cleared at t744. Human play remains open; three actual different native contact profiles are now selectable. Heavy Ram is the destructive all-rounder; Broad Roller is a slower wider contact that pushes more stock, and High Striker gives a tight elevated strike for localized damage.
+
+In a compact vault, survey the walls, braces, deposit bay and debris traps. Build up speed, make an impact, then steer through what is actually left. A clean low strike drops a gate into a catch net; an eager high strike knocks debris into the only good exit. Reposition the ram with its hydraulic lift, lower on the useful side of the stock, and shunt intact cargo to the receiver. Magnetic towing remains a future experiment. Use the same sphere to smash and recover: this is a driving-and-salvage puzzle, not a fixed launcher or a particle-demo playlist.
 
 - **First playable: Sluice Vault.** One controllable sphere, one strain-breaking partition, one recoverable cargo unit, and a real deposit objective with immediate retry. The standing and demolished versions must both contain understandable physical obstacles.
-- **Second room: Catchhouse.** A cloth sling actually catches debris or cargo. Changing where the wall breaks alters the recovery line.
-- **Third room: Tailings Lock.** Sticky mud impedes the sphere's approach and collects grains where clean ground would let them roll clear. Read the surface and decide whether to shunt or go around.
+- **Second room: Catchhouse.** Shunt a linked cargo ball off a high service shelf, breaking its brittle lip, onto real suspended fabric. The open-bottom crib restrains overshoot; the cargo must rest physically on the cloth, not on a floor trigger. Gentler precision throttle rewards controlled recovery. The original Sluice remains selectable.
+- **Third room: Tailings Lock.** Take the marked clean guide, break the lip and seat the gold without contaminating the receiver. Native cohesive mud can be driven into the bay by an ill-chosen shunt; its grains really retain and move differently from dry stock. The game does not simulate drag forces on the kinematic sphere.
+- **Hydraulic lift (all three standalone rooms).** Raise the physical ram by up to 34 cm to cross low obstacles without shunting them; lower it for normal impact and salvage. The native collider is continuously swept, not teleported.
 
 Game style: dark, work-worn mining infrastructure, hammered metal and visible load-bearing ribs, hard work lights, distinct gold salvage. Keep the target, moving ball and routes readable through the fragments. No multiplayer or release claim at this stage.
 
-[Project plan](docs/GRITBREAK-PLAN.md) · [Build and validation](docs/GRITBREAK-BUILD.md) · [Upstream Granularity guide](GRANULARITY.md)
+[Project plan](docs/GRITBREAK-PLAN.md) · [Build and validation](docs/GRITBREAK-BUILD.md) · [Milestone journal](docs/GRITBREAK-JOURNAL.md) · [Upstream Granularity guide](GRANULARITY.md)
 
 ## Foundation and licensing
 
 Seeded from [techrote/Granularity-Hyper](https://github.com/techrote/Granularity-Hyper/tree/cbdf62260417525539e553c23d2a40378c68aca9), preserving source history and the Granularity VFX viewer, worker and Blender tooling. [GPL-3.0-only](LICENSE), [limited linking permission](LICENSING.md), [third-party notices](THIRD_PARTY.txt), and [CC0 examples](examples/CC0-1.0.txt) remain intact.
+
+## Transfer Works (experimental, key 8)
+
+New separately selectable industrial bay starts in free-smash. A real supported upper carrier holds 6,500 elevated loose grains above two separate brittle receiver trays, plus 1,000 ground stock. Choose High Striker (7), raise with E before approaching and strike with boost; native release breaches the carrier and sends stock downward. Broad Roller (6) can directly damage lower trays without releasing the upper load. Native held control remains intact. **First release proven; indirect secondary receiver fracture remains unqualified.** The normal optional contract is available via F but has not been qualified here. Original Yard 4 and Legacy 1–3 remain selectable.
+
+## Tripworks (key 9)
+
+A second, independently resettable transfer experiment leaves the original 8 untouched. It places three actual supported, shouldered brittle tiles in the sampled falling-fragment footprint. Select 7 (High Striker), begin play, use E to lift approximately 53 cm (the height HUD reads actual lift), release E and boost through the carrier rather than the loose stock. Watch the separate carrier, tray and trip-tile bond counts. Native proof observed the carrier fracture first, descending original carrier fragments at the distal receiver, then 338 distal tile bond fractures. Idle, direct low strike and held-carrier high strike showed no distal fracture. This is an offscreen physical comparison, not a guaranteed human-play route or completed timed contract; see the journal for rejected variants and nondeterminism.
+
+
+## Twin Bins (key 0)
+
+A larger dual-load arena: two independently supported elevated bins with 6,500 finite loose grains each, and six lower brittle tiles. Choose 7, lift about 53 cm in place, and boost across the first carrier. Brake early for a selective first release, or continue through the second bin. The separate A/B fracture tallies report actual native bonds. In the matched DevRig witness the early-stop input fractured only Bin A; full travel fractured A and B, and original stock from B fell into the lower hall. An identical full-travel control with Bin B physically pinned retained that load. The arena defaults to free-smash, not a qualified timed contract or human-play route; see the journal.

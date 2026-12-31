@@ -1,6 +1,33 @@
 # Build and verify GRITBREAK
 
-This seed remains the unmodified Granularity runtime, not a GRITBREAK binary. Start from [the upstream source build guide](SOURCE.txt) and [Windows controls and memory profile](WINDOWS.txt). The upstream engine pin is cbdf62260417525539e553c23d2a40378c68aca9.
+This repository retains the Granularity runtime and adds an opt-in GRITBREAK mode. The optional standalone Windows target uses the native CUDA solver and a compact GDI front end; no Vulkan SDK or shader compiler is required for that target. No binary is committed. Start from [the upstream source build guide](SOURCE.txt) and [Windows controls and memory profile](WINDOWS.txt). The upstream engine pin is cbdf62260417525539e553c23d2a40378c68aca9.
+
+## Standalone Windows game (CUDA)
+
+Use the x64 Developer PowerShell, CUDA Toolkit (the DevRig build uses 12.8.93), CMake 3.29+ and Ninja. Set CUDA toolkit/bin and the compiler environment on PATH. A GTX 1650 Super targets SM75; choose the architecture appropriate for other GPUs. The standalone executable does not change the editor entry point.
+
+```powershell
+cmake -S tests/native -B build-grit-play -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=75 -DCUDAToolkit_ROOT=<local-toolkit>
+cmake --build build-grit-play --target gritbreak-play
+.\build-grit-play\gritbreak-play.exe
+```
+
+Enter starts or pauses, WASD or arrows drive, Shift temporarily increases throttle from 24% to full, Space brakes, E raises and Q lowers the ram, Tab toggles survey camera, R restores the scene paused, 1 / 2 / 3 select Sluice Vault / Catchhouse / Tailings Lock, Esc closes. Keep the ram at precision throttle when approaching the receiver. The HUD uses real tagged-particle containment, fracture count and dwell, with progress visible from the overhead camera. A successful deposit requires backing away after seating the entire cargo. The display follows the same authored, linked-particle scene as the Vulkan mode, not a separate scripted simulation. GDI draws all actual solver samples; no render-only or invented debris. The driven ball is still kinematic, not a rigid-body force integrator.
+
+Catchhouse uses an elevated kinematic ram and a 15% precision drive so the player can shunt the linked gold salvage gently off the shelf. An actual linked, corner-pinned cloth sheet deforms beneath it. The steel rim rails have an open bottom, so falling through the missing fabric cannot count as a catch. Wait until every cargo particle is within the fabric catch volume, physically supported by measured nearby fabric, slow, and the ram is withdrawn. The HUD reads actual net sag. Press 1 to return to Sluice without changing its authored geometry.
+
+The native `--catch-witness` comparison is a separate no-window mode with the same cargo, shelf and rim but without fabric as the negative control. It saves actual `catch-start.bmp`, `catch-mid.bmp`, `catch-result.bmp`, `catch-no-net.bmp`, `catch-survey.bmp` and `catch-witness.txt` in its current directory. This is a scripted input receipt, not evidence of manual keyboard play.
+
+The same executable supports a no-window `--witness` mode that builds real before/after scene frames from the native solver, attempts a controlled shunt, checks receiver and reset state and contrasts a full-throttle attempt, and writes `grit-start.bmp`, `grit-fracture.bmp`, `grit-result.bmp`, `grit-full-throttle.bmp`, and `grit-view-witness.txt` in its current directory. Use an isolated writable output directory. It is a scripted control witness, not a substitute for actual manual play. A nonzero exit means the expected successful deposit or reset was not observed. On Windows wait for the GUI-subsystem process to exit when invoking from a shell.
+
+Tailings Lock (3) puts a real packed cohesive Mud bed beside a narrow steel guide. Use precision drive along the marked clean lane, break the brittle lip, and seat all gold in the teal receiver; stay clear while it settles and keep the receiver at or below 100 tagged tailings centers. Crossing the bed drives physical material into the bay and can block completion. The HUD counts actual tailings, not a simulated dirt counter. The ram is kinematic: no claim of native mud reaction force on the ram. The matching dry control uses the exact same seeds, particle identities and geometry, changing only the native catalogue material.
+
+Use `--tail-witness` in an isolated writable directory for a clean wet route, contaminated wet shunt, and the same shunt with dry grains. The mode runs actual CUDA, verifies no bad particles, finite stock, clean deposit, contaminated negative, matched material response, exact reset and all three level selections, then saves actual start/mid/result BMPs and `tail-witness.txt`. This is scripted native control evidence, not foreground manual play.
+
+## Hydraulic recovery control
+Hold E to raise the native swept ram up to 34 cm above its ordinary working height, and Q to lower it. The normal drive still shunts material at ground (or shelf) height. Raising the ram lets the player reposition across low stock without sweeping it sideways, then lower on the useful side of an obstruction. It does not grab cargo, teleport, remove grains, or alter the scoring predicate. Brake and lift can be used together. Reset and level selection return the ram to ordinary height. Lift is bounded; high walls still interact with the actual collider. Use oblique view to see height and the projected footprint; the survey HUD reports actual lift.
+
+`--lift-witness` is a native Tailings Lock same-input comparison: take a short out-and-back traverse at raised versus ordinary height after a settling interval. It checks actual cargo movement, fracture, reset, and bad-particle counts, then separately attempts the normal clean-side deposit after the lifted traverse. Report `followup_deposited` independently of the lift comparison; it remains subject to the original strict whole-stock/dwell gate. Saves `lift-crossing.bmp`, `lift-ground-control.bmp`, `lift-deposit.bmp`, and receipt. This is a scripted physical utility witness, not manual play or a proof of rescuing every possible jam.
 
 ## Windows native baseline
 
@@ -16,11 +43,51 @@ git submodule update --init --recursive
 cmake -S . -B build-gritbreak-sm75 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=75
 cmake --build build-gritbreak-sm75
 ctest --test-dir build-gritbreak-sm75 --output-on-failure -R "fracture|colliders|viewer-timeline"
-.\build-gritbreak-sm75\bin\sand-sim.exe --low-memory 1
+.\build-gritbreak-sm75\bin\sand-sim.exe --gritbreak 1 --low-memory 1
 ```
 
 These native commands are proposed verification steps, not certification that this repo's setup has been compiled on that GPU. Keep GPU test scope targeted; viewer tests may require Vulkan and some tests actually execute GPU kernels. A compile alone is not proof of a playable room.
 
-## First gameplay measurement
+## Sluice Vault qualification
 
-Start around 50,000 simulated grains, render enhancement off, and note the real GPU/driver, solver substeps, actual simulated grain cap, resolution, frame and simulation timings at rest and during a collapse. Observe the busiest event, not just the empty chamber. Record any video upres or render count separately and use Low memory mode on constrained devices. Tune only what measurably hurts the loop, keeping full-resolution physics where it matters to the puzzle.
+First run `bash scripts/check-gritbreak-host.sh` (Linux with a C++20 compiler). It compiles the same controller and authored scene that the viewer uses, checks real seed topology and source tags, and exercises receiver logic using synthetic GPU readback samples. It does not execute the GPU kernels or prove a winnable room.
+
+On native Windows, confirm that the game opens separately from the editor and that its HUD and minimap track the actual ram and cargo. Ram through the amber mortar; fragments should fall where the actual solver carries them. Push the gold cargo fully into the teal bay. Back the ram out and let the cargo settle; only then should the receiver register success. In a second run, block the cargo or push it out of bounds; it should not score. Retry and verify the original geometry, timer, and cargo are restored. Launch without the option and confirm the editor still opens.
+
+Record the hardware, driver, resolution, memory mode, involved simulated grains (do not substitute render-only particles), frame time and simulation time at rest and during fracture/cargo recovery. Capture the winning attempt and any failed line before tuning. See the [milestone journal](GRITBREAK-JOURNAL.md).
+
+## Reading the receiver feedback
+
+The yellow bar measures actual wholly seated cargo; the green bar measures uninterrupted eligibility dwell. NEXT names the first unmet physical interlock (lip fracture, whole-stock seating, actual fabric support, tailings contamination, ram withdrawal, cargo slow state, then securing). If cargo is fully seated but the HUD still says WAIT FOR SETTLE, the native all-particle speed threshold has not been met. Ram clearance is horizontal; raising alone does not bypass it. The short floor marker follows current horizontal ram velocity, not a promised safe path. The active vault tab matches 1/2/3. Keep the bay clear and allow settling rather than hitting the cargo again. Catchhouse has an observed intermittent strict settling problem even after full native seating; see the 08:08 journal. No all-vault win guarantee.
+
+## Catchhouse settling diagnostic
+
+From a scratch output directory, run the standalone build with `--catch-settle-diagnostic`. It runs one native loaded catch, without a window or rendering, with the existing receiver scoring unchanged. It writes `catch-settle.csv` and `catch-settle-summary.txt`. Gate numbers: 0 open lip, 1 seat cargo, 2 fabric contact, 3 contamination, 4 withdraw, 5 settle, 6 dwell. CSV rows are actual 10 Hz observations, not every simulation tick. The local net velocity measures net samples within .20 m horizontally of the current cargo centroid; it is not a measured force. The ordinary t900 point is retained if reached; the trial then continues to its real terminal result or deadline. Do not report this as a no-net control, a manual playtest, or deterministic qualification. See the journal for the successful native sample and earlier intermittent hold.
+
+## Arcade Yard (draft)
+
+In the standalone game press **4** for the paused Arcade Yard. Enter starts/pauses, WASD or arrows drive, Shift boosts, Space brakes, E/Q raise/lower the ram, Tab surveys, R restores the selected mode and F resets to the alternating timed/free-smash mode. Legacy and default editor launch remain as before. The contract lasts 90 simulated seconds: at least 24% (42,178) of 175,739 tagged native target bonds, at least two damaged walls, and at least 100 original target grains displaced by more than 8 cm. A single straight low pass may be insufficient. Native 10 Hz scoring reads the actual broken-link bitmap and original 1-based particle identities; duplicates, unknown tags, invalid observations and healed links are rejected. All 7,500 original loose grains are counted but don't grant fracture score. HUD moving count means sampled velocities above .15 m/s, not internal solver active-set size. No fake render fragments.
+
+Run `gritbreak-play.exe --arcade-witness` in a clean output directory. This matched native scripted witness uses ordinary game input, no injected fracture or pose, and saves start/impact/aftermath/contract GDI BMPs and `arcade-witness.txt`. Verify idle, normal and boost trials at t300, no false credit, retained loose stock and reset, then a separate contract with reverse, lift and offset sweeps. See the journal for actual native evidence and limitations. Native witness is not human play. Host synthetic score tests include expiry and free-smash behavior; they are not GPU evidence.
+
+## Arcade rig roster
+
+While in Arcade Yard, 5 selects Heavy Ram, 6 Broad Roller, 7 High Striker. Each different rig selection restores the paused authored yard with zero score, preserving free-smash/contract mode; R preserves rig selection, F resets with opposite mode, 1–3 Legacy are always the original ram, and reselecting 4 defaults to it. These are honest kinematic sphere proxies, not tracked articulated chassis, genuine wheel dynamics or reciprocal forces. The displayed sphere uses the same radius as the continuously swept native ball, with distinct color and live rig label. Radius/speed cap/lift travel are Ram .155m/2.6m/s/.34m, Roller .255m/1.35m/s/.12m, Striker .105m/2.1m/s/.72m; native solver safety limit may reduce the speed cap. The broad roller trades speed and lift travel for width; the striker trades brute force and sweeping stock for focused elevated contact. E/Q work on all rigs; no unsafe runtime collider resizing or hidden impulses.
+
+`gritbreak-play.exe --roster-witness` runs two matched ordinary-input pairs (ground ram/roller and raised ram/striker) against the same unchanged arena, reports actual native target fracture, original displaced target/upper/stock grains (>8cm from seed), sampled peak moving grains, retained stock and bad-particle counts. It tests reset and selection, writes a receipt and four offscreen GDI frames. See journal for result; no claim of human play or guaranteed superiority on every seed.
+
+## Experimental second arena: Transfer Works
+
+Press 8 for the new isolated paused free-smash arena; 4 restores original Arcade Yard, 1–3 Legacy. The three native rigs remain available (5–7) with each room's original seed. High Striker (7), raise fully before engaging carrier, then boost; lower trays are separated vertically from the raised collider. Broad Roller (6) directly strikes the lower receiver while leaving elevated carrier intact. The standard destruction contract can be selected with F, but has not been qualified in this new arena; use free-smash. `--transfer-witness` performs a targeted native held/low/raised comparison, captures actual fracture, stock crossing below .45m, peak sampled motion and observed first upper/lower fracture times. Exit 0 refers to the first-release acceptance only; the receipt explicitly prints `secondary_fracture_qualified` independently. Do not describe this as a completed chained structural collapse if secondary qualification is zero.
+
+
+### Tripworks — independently selectable chained contact (9)
+
+Select 9, then 7 for the narrow raised striker. Enter starts; raise to about 53 cm (roughly 0.63 s; use the actual lift HUD), release E, then drive across the carrier. Lower strikes need not release the upper load. This variant replaces only the distal lower tray with three opposed-support notched tiles; the original 8 is unchanged. It starts in free-smash, and 4 / 1–3 still restore earlier arenas. F's timed contract is not yet qualified for this arena.
+
+`--tripworks-witness` is a separate offscreen native comparison: untouched/low roller/carrier-only high strike/identical high strike with carrier pins held. Four actual GDI images and `tripworks-witness.txt` are written to an isolated working directory. It reports physical per-target bonds, sampled near-surface distance and downward motion, sampled striker clearance, and timing of >100 broken bonds in distinct target groups. Exit 0 requires the indirect outcome and clean negative controls; failing intermittent outcomes remain failures, not waived. The near-surface check is position-based, not a direct native solver impulse receipt. Source, no public binary, and prior editor and Legacy contracts remain intact.
+
+
+### Twin Bins (0) — larger independent dual-load arena
+
+Press 0, 7, Enter, and E until lift reads about 53 cm; release E. Boost towards the bins using the normal controls. Brake early to leave the second bin intact, or continue through both. Key 0 starts in free-smash and resets its own 51,906-particle authored scene; 1–4 and 8/9 preserve the earlier choices. F remains an unqualified optional timed contract here. `--twinbins-witness` writes four GDI frames and `twinbins-witness.txt` in the current isolated directory. It records true per-group native fracture, peak sampled original A/B stock below .48m (by original x), moving count, retained finite stock, invalid particles and total elapsed loop cost. It compares untouched, early brake, continued charge and the same continued charge with only the second carrier pinned. Exit 0 means selective dual-load acceptance, not manual play or a guaranteed second-load-driven fracture of the lower tiles.

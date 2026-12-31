@@ -1,0 +1,253 @@
+// GPL-3.0-only. CPU checks for authored geometry and game rules, not GPU physics.
+#include "gritbreak.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+
+using namespace gritbreak;
+static void require(bool ok,const char* why) {
+    if (!ok) { std::cerr << why << '\n'; std::exit(1); }
+}
+int main() {
+    const auto scene=sluiceVault(), repeat=sluiceVault();
+    require(scene.pos.size()==scene.vel.size() && scene.pos.size()==scene.phase.size() &&
+            scene.pos.size()==scene.source.size(),"every grain needs valid identity");
+    require(scene.links.size()>1000 && scene.groupStart.back()==scene.links.size(),
+            "native link groups absent");
+    require(scene.pos.size()<30000 && scene.substeps==24,"unexpected initial budget");
+    auto cargo=std::count(scene.source.begin(),scene.source.end(),cargoId);
+    require(cargo>500,"missing cargo lattice");
+    std::vector<uint32_t> used(scene.pos.size());
+    uint32_t weak=0, cargoLinks=0;
+    for (size_t g=1;g<scene.groupStart.size();++g) {
+        for (auto i=scene.groupStart[g-1];i<scene.groupStart[g];++i) {
+            const auto& link=scene.links[i];
+            require(link.a<scene.pos.size() && link.b<scene.pos.size() && link.rest>0,
+                    "bad link endpoint");
+            require(used[link.a]!=g && used[link.b]!=g,"same-grain race in group");
+            used[link.a]=used[link.b]=uint32_t(g);
+            if (link.material==0 && link.weaker) ++weak;
+            if (scene.source[link.a]==cargoId) {
+                require(scene.source[link.b]==cargoId && scene.mat[link.material].linkBreak==0,
+                        "cargo supposed to stay linked");
+                ++cargoLinks;
+            }
+        }
+    }
+    require(weak>200 && cargoLinks>1000,"material groups are not authored");
+    require(repeat.pos.size()==scene.pos.size() && repeat.source==scene.source &&
+            repeat.phase==scene.phase && repeat.links.size()==scene.links.size(),
+            "repeat geometry identity differs");
+
+    Driver driver;
+    SimParams p;
+    driver.step(p,1,0,false,1.f/60,24);
+    require(p.ball && p.ballFrom.x==start.x && p.ballTo.x>start.x,"native sphere must sweep");
+    for (int i=0;i<120;++i) driver.step(p,1,1,false,1.f/60,24);
+    require(p.ballTo.x<=bayMax.x-ballRadius && p.ballTo.z<=bayMax.z-ballRadius &&
+            std::hypot(driver.velocity.x,driver.velocity.z)<=2.601f,"driver must be bounded");
+
+    Driver liftDriver;
+    for(int i=0;i<120;++i)liftDriver.step(p,0,0,true,1.f/60,24,1);
+    require(std::abs(p.ballTo.y-(ballRadius+liftTravel))<.001f && p.ballFrom.y<=p.ballTo.y,"lift must sweep to bounded height");
+    for(int i=0;i<120;++i)liftDriver.step(p,0,0,true,1.f/60,24,-1);
+    require(std::abs(p.ballTo.y-ballRadius)<.001f,"lift must return to ground");
+    const ParticleSample settled{1,{1.25f,.1f,0},{},.01f,1,cargoId};
+    auto exercise=[&](ParticleSample sample, uint32_t fractures, bool close=false) {
+        Driver d;
+        d.cargoCount=1;
+        if (close) d.position={1.08f,.15f,0};
+        for (int i=0;i<8;++i) d.observe({&sample,1},.0834f,fractures);
+        return d.result;
+    };
+    auto rubble=settled; rubble.source=1;
+    auto fast=settled; fast.velocity.x=.4f;
+    auto lost=settled; lost.position.z=2;
+    require(exercise(settled,1)==Result::Deposited,"settled real cargo should be accepted");
+    require(exercise(settled,0)==Result::Playing,"unbroken partition must not score");
+    require(exercise(settled,1,true)==Result::Playing,"ram must release cargo");
+    require(exercise(fast,1)==Result::Playing,"fast cargo must not score");
+    Driver gates; gates.cargoCount=1;
+    gates.observe({&settled,1},0,0);
+    require(gates.receiverGate()==ReceiverGate::OpenLip,"actual gate: intact lip");
+    auto outside=settled;outside.position.x=.75f;
+    gates.observe({&outside,1},0,1);
+    require(gates.receiverGate()==ReceiverGate::SeatCargo,"actual gate: not all seated");
+    gates.position={1.08f,.15f,0};
+    gates.observe({&settled,1},0,1);
+    require(gates.receiverGate()==ReceiverGate::Withdraw,"actual gate: require clear ram");
+    gates.position=start;
+    gates.observe({&fast,1},0,1);
+    require(gates.receiverGate()==ReceiverGate::Settle,"actual gate: require slow cargo");
+    gates.observe({&settled,1},0,1);
+    require(gates.receiverGate()==ReceiverGate::Dwell,"actual gate: eligible dwell");
+    auto nearRail=settled; nearRail.position.z=.29f;
+    require(exercise(nearRail,1)==Result::Deposited,"wider actual bay must admit cargo near rail");
+    auto straddling=settled; straddling.position.z=catchMax.z;
+    require(exercise(straddling,1)==Result::Playing,"cargo radius still has to fit inside receiver");
+    require(exercise(rubble,1)==Result::Lost,"debris must never score");
+    require(exercise(lost,1)==Result::Lost,"out-of-bounds cargo fails");
+    Driver expired;
+    expired.elapsed=deadline; expired.cargoCount=1;
+    expired.observe({&settled,1},.1f,1);
+    require(expired.result==Result::Expired,"timeout must offer retry");
+    // Catchhouse adds physically linked cloth rather than another floor trigger.
+    auto catchScene=catchhouseVault(), emptyCatch=catchhouseVault(false);
+    require(catchScene.pos.size()>emptyCatch.pos.size(),"net particles missing");
+    require(std::count(catchScene.source.begin(),catchScene.source.end(),netId)==67*51,"net grid identity");
+    unsigned netLinks=0,pins=0;
+    for(size_t i=0;i<catchScene.source.size();++i)
+        if(catchScene.source[i]==netId&&(catchScene.phase[i]&kFlagPinned))++pins;
+    for(const auto& l:catchScene.links)
+        if(catchScene.source[l.a]==netId) {
+            require(catchScene.source[l.b]==netId,"net links must remain self-contained");
+            ++netLinks;
+        }
+    require(netLinks>10000&&pins==64,"fabric needs true corner-fixed links");
+    require(std::equal(emptyCatch.source.begin(),emptyCatch.source.end(),catchScene.source.begin()),"no-net comparison changes stock identity");
+    ParticleSample catchCargo{1,{.65f,.26f,0},{},.01f,1,cargoId};
+    ParticleSample catchFabric{2,{.65f,.24f,0},{},.01f,3,netId};
+    auto netExercise=[&](bool net,bool floor){
+        Driver d;d.catchhouse=true;d.position=catchStart;d.cargoCount=1;
+        auto cargo=catchCargo;if(floor)cargo.position.y=.01f;
+        ParticleSample trials[]={cargo,catchFabric};
+        for(int i=0;i<8;++i)d.observe({trials,size_t(net?2:1)},.0834f,0);
+        return d.result;
+    };
+    require(netExercise(true,false)==Result::Deposited,"actual seated fabric cargo should be accepted");
+    require(netExercise(false,false)==Result::Playing,"merely inside net bounds must not score");
+    require(netExercise(false,true)==Result::Lost,"fallen cargo cannot score");
+    const auto wet=tailingsVault(true),dry=tailingsVault(false);
+    require(wet.pos.size()==dry.pos.size() && wet.source==dry.source && wet.phase==dry.phase &&
+        wet.links.size()==dry.links.size(),"matched tailings scene identity");
+    require(wet.mat[3].model==Model::Mud&&wet.mat[3].yield>0&&wet.mat[3].stick>0&&
+        dry.mat[3].model==Model::Standard&&dry.mat[3].stick==0,"actual cohesive native constitutive model");
+    require(std::count(wet.source.begin(),wet.source.end(),tailingsId)==1250,"finite stock identity");
+    auto dirtyExercise=[&](unsigned n){
+        Driver d;d.tailings=true;d.cargoCount=1;d.position=tailStart;
+        std::vector<ParticleSample> v(n+1,ParticleSample{2,{1.24f,.02f,.20f},{},.01f,3,tailingsId});
+        v[0]=settled;
+        for(int i=0;i<8;++i)d.observe(v,.0834f,1);
+        return d.result;};
+    require(dirtyExercise(0)==Result::Deposited&&dirtyExercise(tailLimit+1)==Result::Playing,
+        "clean cargo eligible, actual receiver contamination prevents deposit");
+    // Arcade uses the same native links and identity-stable snapshots as the game,
+    // with a separate scoring contract. Synthetic samples are host-only evidence.
+    for(auto rig:{Rig::HeavyRam,Rig::BroadRoller,Rig::HighStriker}){
+        Driver d;d.chooseRig(rig);SimParams p{};const auto cfg=profile(rig);
+        require(std::abs(d.position.y-cfg.radius)<.00001f,"rig spawn matches actual contact radius");
+        for(int t=0;t<180;++t)d.step(p,1,0,false,1.f/60,24,1.f);
+        require(p.ball&&p.ballRadius==cfg.radius&&d.velocity.x<=cfg.speed+.001f,
+            "actual swept contact and speed limit use profile");
+        require(std::abs(d.position.y-cfg.radius-cfg.liftReach)<.0001f,"rig lift envelope");
+        require(d.position.x<=bayMax.x-cfg.radius+.0001f,"rig respects native bound");
+    }
+    const auto transfer=transferWorks(), transferRepeat=transferWorks();
+    require(transfer.pos.size()==transferRepeat.pos.size()&&transfer.links.size()==transferRepeat.links.size(),"transfer seed topology");
+    require(std::count(transfer.source.begin(),transfer.source.end(),arcadeStockId)==7500,"transfer stock retained in authored seed");
+    ArcadeScore transferScore;transferScore.reset(transfer,true);
+    require(transferScore.total>100000&&transferScore.totalBonds[0]>10000&&transferScore.totalBonds[1]>10000&&transferScore.totalBonds[2]>10000,"transfer independent target links");
+    // Tripworks uses the same upper carrier and all finite stock. The
+    // held comparison changes only carrier pin flags, not positions/links.
+    const auto trip=transferWorks(true), tripAgain=transferWorks(true), held=transferWorks(true,true);
+    require(trip.pos.size()==tripAgain.pos.size()&&trip.pos.size()==held.pos.size()&&trip.links.size()==held.links.size(),"tripworks matched control topology");
+    require(trip.source==held.source&&trip.source==tripAgain.source,"tripworks stock identities");
+    require(std::count(trip.source.begin(),trip.source.end(),arcadeStockId)==7500,"tripworks preserves finite stock");
+    require(trip.source.size()==trip.phase.size()&&trip.source.size()==held.phase.size(),"tripworks phase/identity count");
+    for(size_t i=0;i<trip.pos.size();++i){
+        const auto& a=trip.pos[i];const auto& b=held.pos[i];const auto tag=trip.source[i];
+        require(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w,"held comparison preserves authored position");
+        require(held.phase[i]==(tag==arcadeTargetFirst?(trip.phase[i]|kFlagPinned):trip.phase[i]),"held comparison changes only upper carrier pins");
+    }
+    ArcadeScore tripScore;tripScore.reset(trip,true);
+    require(tripScore.totalBonds[2]>1000&&tripScore.targetGrains[2]>500&&tripScore.totalBonds[0]==transferScore.totalBonds[0],"tripworks separate supported tile target and retained carrier");
+    const auto bins=twinBins(), binsHeld=twinBins(true);
+    require(bins.pos.size()>50000&&bins.pos.size()==binsHeld.pos.size()&&bins.links.size()==binsHeld.links.size()&&bins.source==binsHeld.source,"twin bins matched 50k+ native seed");
+    require(std::count(bins.source.begin(),bins.source.end(),arcadeStockId)==13000,"twin bins finite dual loads");
+    for(size_t i=0;i<bins.pos.size();++i){
+        const auto& a=bins.pos[i];const auto& b=binsHeld.pos[i];
+        require(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w,"held bin preserves authored positions");
+        require(binsHeld.phase[i]==(bins.source[i]==arcadeTargetFirst+1?(bins.phase[i]|kFlagPinned):bins.phase[i]),"held control changes only second carrier pins");
+        require(a.x-a.w>=bayMin.x-.002f&&a.x+a.w<=bayMax.x+.002f&&a.y-a.w>=-.002f&&a.y+a.w<=bayMax.y+.002f&&a.z-a.w>=bayMin.z-.002f&&a.z+a.w<=bayMax.z+.002f,"twin bins within authored arena");
+    }
+    ArcadeScore binsScore;binsScore.reset(bins,true);
+    require(binsScore.totalBonds[0]>50000&&binsScore.totalBonds[1]>50000&&binsScore.totalBonds[2]>1000,"twin bins independent target groups");
+    const auto yard=arcadeYard(), yardRepeat=arcadeYard();
+    require(yard.pos.size()>30000 && yard.pos.size()<50000 &&
+            yard.pos.size()==yard.source.size() && yard.pos.size()==yard.phase.size() &&
+            yard.pos.size()==yard.vel.size() && yard.substeps==24,"arcade native scene budget");
+    require(yardRepeat.source==yard.source && yardRepeat.phase==yard.phase &&
+            yardRepeat.pos.size()==yard.pos.size() && yardRepeat.links.size()==yard.links.size(),"deterministic arcade seed identity");
+    const auto closeVec=[](const Vec4&a,const Vec4&b){return a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w;};
+    require(std::equal(yard.pos.begin(),yard.pos.end(),yardRepeat.pos.begin(),closeVec),"exact arcade starting lattice and stock");
+    require(std::count(yard.source.begin(),yard.source.end(),arcadeStockId)==7500,"finite arcade stock");
+    ArcadeScore arc;arc.reset(yard,false);
+    require(arc.total>100000&&arc.required>0,"actual eligible link set");
+    const auto targets=arc.targetGrains;
+    require(targets[0]>7000&&targets[1]>7000&&targets[2]>6500,"three independent target walls");
+    std::array<unsigned,arcadeTargetCount> weakArc{}, pinsArc{};
+    for(size_t i=0;i<yard.pos.size();++i){
+        auto tag=yard.source[i]; const auto& q=yard.pos[i];
+        require(q.x-q.w>=bayMin.x-.002f&&q.x+q.w<=bayMax.x+.002f&&
+                q.z-q.w>=bayMin.z-.002f&&q.z+q.w<=bayMax.z+.002f&&
+                q.y-q.w>=-.002f&&q.y+q.w<bayMax.y+.002f,"native authored arena within chamber");
+        if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+arcadeTargetCount && (yard.phase[i]&kFlagPinned))
+            ++pinsArc[tag-arcadeTargetFirst];
+    }
+    std::vector<ParticleSample> samples;
+    for(size_t i=0;i<yard.pos.size();++i){
+        const auto& q=yard.pos[i];samples.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,yard.phase[i]&255u,yard.source[i]});
+    }
+    std::vector<uint32_t> bits((yard.links.size()+31)/32);
+    std::vector<size_t> rail,target0,target1;
+    for(size_t i=0;i<yard.links.size();++i){
+        const auto& l=yard.links[i];const auto tag=yard.source[l.a];
+        require(yard.source[l.b]==tag,"no scripted cross-wall link");
+        if(tag<arcadeTargetFirst||tag>=arcadeTargetFirst+arcadeTargetCount){rail.push_back(i);continue;}
+        weakArc[tag-arcadeTargetFirst]+=l.weaker!=0;
+        if(((yard.phase[l.a]&kFlagPinned)&&(yard.phase[l.b]&kFlagPinned)))continue;
+        if(tag==arcadeTargetFirst)target0.push_back(i);
+        if(tag==arcadeTargetFirst+1)target1.push_back(i);
+    }
+    require(std::all_of(weakArc.begin(),weakArc.end(),[](unsigned n){return n>1000;})&&
+            std::all_of(pinsArc.begin(),pinsArc.end(),[](unsigned n){return n>100;}),"grounded seam-bearing independent targets");
+    require(target0.size()==arc.totalBonds[0]&&target1.size()==arc.totalBonds[1],"scoring denominator counts authored eligible links");
+    arc.observe(yard,samples,bits,0);
+    require(arc.broken==0&&arc.moving==0&&arc.stock==7500&&arc.result==ArcadeResult::Active,"intact idle doesn't score");
+    for(auto i:rail)bits[i/32]|=1u<<(i%32);
+    arc.observe(yard,samples,bits,.1f);
+    require(arc.broken==0,"rail and irrelevant bonds cannot score");
+    for(size_t i=0;i<target0.size();++i)bits[target0[i]/32]|=1u<<(target0[i]%32);
+    for(auto& g:samples)if(g.source==arcadeTargetFirst&&!(yard.phase[g.id-1]&kFlagPinned)){
+        g.position.x+=.1f;g.velocity.x=.2f;
+    }
+    arc.observe(yard,samples,bits,.2f);
+    require(arc.broken==target0.size()&&arc.movedGrains[0]==targets[0]&&arc.result==ArcadeResult::Active,
+            "one wall is not entire contract even above bond goal");
+    arc.observe(yard,samples,bits,.3f);
+    require(arc.broken==target0.size(),"repeated observations can't duplicate credit");
+    bits[target1[0]/32]|=1u<<(target1[0]%32);
+    arc.observe(yard,samples,bits,.4f);
+    require(arc.broken==target0.size()+1&&arc.result==ArcadeResult::Cleared,"real multi-wall measured damage can complete");
+    arc.reset(yard,true);arc.observe(yard,samples,bits,100);
+    require(arc.result==ArcadeResult::Active&&arc.broken>0,"free smash has no contract win or time expiry");
+    arc.reset(yard,false);
+    require(arc.broken==0&&arc.moving==0&&arc.result==ArcadeResult::Active,"reset clears measured result");
+    std::fill(bits.begin(),bits.end(),0);
+    arc.observe(yard,samples,bits,arcadeDuration);
+    require(arc.result==ArcadeResult::Expired&&arc.broken==0,"timeout needs real target breaks");
+    arc.reset(yard,false);
+    auto duplicate=samples;duplicate[1]=duplicate[0];
+    arc.observe(yard,duplicate,bits,.1f);
+    require(arc.result==ArcadeResult::Invalid,"duplicate/missing stable identity invalidates observation");
+    arc.reset(yard,false);arc.observe(yard,samples,{},.1f);
+    require(arc.result==ArcadeResult::Invalid,"missing native link bitmap cannot score");
+    std::cout<<"Arcade Yard: "<<yard.pos.size()<<" actual starting grains, "<<yard.links.size()
+             <<" native links, "<<arc.total<<" eligible target bonds, "<<arc.required
+             <<" threshold, "<<targets[0]<<"/"<<targets[1]<<"/"<<targets[2]<<" movable target grains; host contract passed\n";
+
+    std::cout << scene.pos.size() << " actual starting grains, " << scene.links.size()
+              << " native bonds, " << weak << " weakened mortar bonds, " << cargo
+              << " cargo grains; CPU contract passed\n";
+}
