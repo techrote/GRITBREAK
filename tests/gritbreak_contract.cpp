@@ -10,6 +10,23 @@ static void require(bool ok,const char* why) {
     if (!ok) { std::cerr << why << '\n'; std::exit(1); }
 }
 int main() {
+    const auto press=pressHall();
+    require(press.grips.size()==1&&press.grips[0].center.y==pressTop,"one native press grip");
+    unsigned head=0,stock=0;std::array<unsigned,2> coupons{};
+    for(size_t i=0;i<press.pos.size();++i){
+        const auto tag=press.source[i];
+        if(tag==pressHeadId){++head;require((press.phase[i]>>10&15)==1,"all head grains follow native grip");}
+        else require((press.phase[i]>>10&15)==0,"press cannot grip targets or stock");
+        if(tag==arcadeStockId)++stock;
+        if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+2)++coupons[tag-arcadeTargetFirst];
+    }
+    require(head==2448&&stock==2400&&coupons[0]==2880&&coupons[1]==2880,"authored independent finite press stock");
+    for(auto l:press.links)require(press.source[l.a]==press.source[l.b],"no press-to-target links; actual contact only");
+    require(pressHeight(pressTop,1,.2f)==pressTop&&pressHeight(pressBottom,-1,.2f)==pressBottom&&pressHeight(pressTop,0,.2f)==pressTop,"bounded stroke and idle hold");
+    ArcadeScore ps;ps.reset(press,false);
+    require(ps.totalBonds[0]>0&&ps.totalBonds[1]>0&&ps.totalBonds[2]==0,"grip hardware does not score");
+    std::cout<<"Press Hall: "<<press.pos.size()<<" native grains, "<<press.links.size()<<" links; host contract passed\n";
+
     const auto tower=cantileverHall(), heldTower=cantileverHall(true);
     require(tower.pos.size()==heldTower.pos.size()&&tower.pos.size()==27396&&tower.links.size()==175368&&tower.source==heldTower.source&&tower.groupStart==heldTower.groupStart,"cantilever exact geometry and identity");
     unsigned changedPins=0,stockTower=0;std::array<unsigned,3> targetTower{};

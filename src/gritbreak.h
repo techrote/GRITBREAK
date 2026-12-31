@@ -3,6 +3,7 @@
 #pragma once
 #include "sim.h"
 #include <array>
+#include <algorithm>
 #include <span>
 
 namespace gritbreak {
@@ -76,6 +77,10 @@ Scene twinBins(bool heldSecond=false);
 Scene siloSpill(bool heldGate=false);
 Scene scrapBank();
 Scene cantileverHall(bool heldTower=false);
+Scene pressHall();
+inline constexpr uint32_t pressHeadId=24;
+inline constexpr float pressTop=.76f, pressBottom=.13f, pressRate=.48f;
+inline float pressHeight(float height,float input,float dt){return std::clamp(height+std::clamp(input,-1.f,1.f)*pressRate*dt,pressBottom,pressTop);}
 float stockResistance(Rig rig,Vec3 position,float x,float z,std::span<const ParticleSample> grains);
 inline bool inSiloApron(const ParticleSample& p){return p.source==arcadeStockId&&p.position.x>-.10f&&p.position.y<.21f;}
 }

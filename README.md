@@ -50,3 +50,8 @@ A separate free-smash traversal arena with 8,000 finite loose grains in a centra
 ## Cantilever Hall (key M)
 
 A tall linked cantilever supports its own overhanging mass above two brittle trays. Use Heavy Ram (5) to strike the low stem, brake, then retreat and watch the native tower topple onto both receivers. Matched GPU runs showed meaningful fall and sequential fracture (tower, upper tray, lower tray), with the ram never near either tray in sampled frames and no fractures when the tower was pinned. This is independent of the previous stock-channel arena; every room remains selectable and resets separately. See the journal for actual counts and qualification limits.
+
+
+## Press Hall (key P)
+
+Operate a separate wide hydraulic platen rather than another rolling sphere. Q lowers and E raises the entire native 2,448-grain gripped head; release to hold its current height. Two independent supported brittle beams below are genuinely crushed by the moving head's contact. Enter toggles pause, Tab surveys, R restores a clean authored setup, F toggles the existing timed destruction contract/free-smash. Press Hall starts as free-smash; select a numbered or lettered arena to return to its normal driving roster. Press hardware is excluded from points. The normal contract cleared in 90 native ticks with 8,142 actual target bond fractures and 3,072 displaced target grains; matched idle and short-stroke controls had zero damage. In free-smash the head can retract and leave the physically broken beams. This is a kinematic industrial grip actuating native contact, not a force-feedback hydraulic simulation or foreground-human playtest. See the journal.

@@ -812,3 +812,29 @@ Scene gritbreak::cantileverHall(bool heldTower){
     b.s.source.resize(b.s.pos.size(),arcadeStockId);
     b.finishLinks();return std::move(b.s);
 }
+// A real two-coupon hydraulic stand. The broad head is ONE existing native
+// kinematic grip, not a sphere, and its contact grains do not score.
+Scene gritbreak::pressHall(){
+    Builder b;b.s.boxMin=bayMin;b.s.boxMax=bayMax;b.s.ground=true;b.s.substeps=24;b.s.matCount=3;
+    b.s.mat[0]=presetByKey(1)->value();b.s.matName[0]="Loose scrap";
+    b.s.mat[1]=presetByKey(4)->value();b.s.matName[1]="Brittle test beams";b.s.mat[1].linkBreak=.040f;
+    b.s.mat[1].color[0]=.65f;b.s.mat[1].color[1]=.43f;b.s.mat[1].color[2]=.19f;
+    b.s.mat[2]=presetByKey(5)->value();b.s.matName[2]="Press and fixed foundation";
+    b.s.mat[2].color[0]=.32f;b.s.mat[2].color[1]=.62f;b.s.mat[2].color[2]=.62f;
+    for(float z:{-.29f,.29f}) b.solid({0,.14f,z},52,14,4,2,{},nullptr,[](int,int,int)->uint32_t{return kFlagPinned;});
+    b.s.source.resize(b.s.pos.size(),3);
+    for(int i=0;i<2;++i){
+        b.solid({i? .27f:-.27f,.31f,0},24,4,30,1,{},nullptr,
+            [](int,int,int z)->uint32_t{return z<6||z>23?kFlagPinned:0;},
+            [](int,int,int z,int,int,int Z)->Builder::Bond{return {1,(z<15)!=(Z<15)?.55f:1.f};});
+        b.s.source.resize(b.s.pos.size(),arcadeTargetFirst+i);
+    }
+    // Every head grain is driven by the same grip transform. Head contacts
+    // travel smoothly over the substeps; no target position or bond is edited.
+    b.s.grips.push_back({{0,pressTop,0},{0,0,0,1}});
+    b.solid({0,pressTop,0},51,4,12,2,{},nullptr,[](int,int,int)->uint32_t{return heldBy(0);});
+    b.s.source.resize(b.s.pos.size(),pressHeadId);
+    b.wholeLayers=false;b.sand(2400,{.63f,0,-.21f},1.38f,.21f);
+    b.s.source.resize(b.s.pos.size(),arcadeStockId);
+    b.finishLinks();return std::move(b.s);
+}
