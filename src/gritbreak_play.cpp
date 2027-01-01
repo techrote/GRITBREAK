@@ -288,8 +288,10 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         auto q=a.point(g.position);
         const auto& c=r.scene.mat[g.material].color;
         const float varied=.87f+.18f*float((g.id*37)%59)/58.f;
-        b.disk(q.x,q.y,std::max(1,int(a.scale()*g.radius+.65f)),
-            {c[0]*varied,c[1]*varied,c[2]*varied},g.source==cargoId);
+        const int protectedGroup=r.arcade.protectedIndex();
+        const bool protectedGrain=r.level==15&&protectedGroup>=0&&g.source==arcadeTargetFirst+unsigned(protectedGroup);
+        const Vec3 colour=protectedGrain?Vec3{.25f*varied,.79f*varied,.43f*varied}:Vec3{c[0]*varied,c[1]*varied,c[2]*varied};
+        b.disk(q.x,q.y,std::max(1,int(a.scale()*g.radius+.65f)),colour,g.source==cargoId);
     }
     const auto ball=a.point(r.driver.position);
     const auto cargo=a.point(r.driver.cargo);
@@ -334,6 +336,12 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         if(r.level==11&&ar.siloRecoveryCleared&&!failed&&!r.paused)
             status=met?L"CONTRACT + SALVAGE CLEARED":ar.freeSmash?L"FREE SMASH / SALVAGE SECURED":L"SALVAGE SECURED / DEMOLISH";
         if(r.salvage.active)status=r.salvage.result==SalvageResult::Cleared?L"SALVAGE CLEARED":r.salvage.result==SalvageResult::Expired?L"SALVAGE TIME UP":r.salvage.result==SalvageResult::Invalid?L"INVALID SALVAGE / RESET":r.paused?L"SALVAGE READY / PAUSED":L"RECOVER STOCK / WITHDRAW";
+        const int protectedGroup=ar.protectedIndex();
+        if(r.level==15&&protectedGroup>=0){
+            if(state==ArcadeResult::Collateral)status=L"GREEN GROUP DAMAGED / RETRY";
+            else if(!met&&!failed&&!r.paused&&!ar.freeSmash)
+                status=L"DEMOLISH TARGETS / PROTECT GREEN GROUP "+std::to_wstring(protectedGroup+1);
+        }
         if(r.level==15&&r.replay.newBest)status+=L" / NEW BEST";
         b.text(20,y+8,status,(met||(r.salvage.active&&r.salvage.result==SalvageResult::Cleared))?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
         const int bx=std::max(w-300,20);
@@ -346,6 +354,10 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         else b.text(20,y+50,L"Target bonds "+std::to_wstring(ar.broken)+L" / "+std::to_wstring(ar.total)+
             (ar.freeSmash?L"":L"  Goal "+std::to_wstring(ar.required))+L"   "+decimal(r.driver.elapsed)+(ar.contract.enabled?L" / "+std::to_wstring(ar.contract.seconds)+L" s":L" s"),RGB(205,221,221),15);
         if(r.level==16)b.text(20,y+73,L"CORE: "+std::to_wstring(ar.brokenBonds[2])+L" / "+std::to_wstring(isolationDamageLimit(ar.totalBonds[2]))+L" bonds; moved "+std::to_wstring(ar.movedGrains[2])+L"/"+std::to_wstring(isolationMoveLimit(ar.targetGrains[2])),RGB(101,230,174),14);
+        else if(r.level==15&&protectedGroup>=0)b.text(20,y+73,L"GREEN "+std::to_wstring(protectedGroup+1)+L": bonds "+
+            std::to_wstring(ar.brokenBonds[protectedGroup])+L"/"+std::to_wstring(isolationDamageLimit(ar.totalBonds[protectedGroup]))+
+            L"; moved "+std::to_wstring(ar.movedGrains[protectedGroup])+L"/"+std::to_wstring(isolationMoveLimit(ar.targetGrains[protectedGroup]))+
+            (ar.freeSmash?L"  (practice)":L"  (loss limits)"),RGB(101,230,174),14);
         else b.text(20,y+73,std::wstring(r.level==14?L"Beam A ":r.level==13?L"Tower ":r.level==11?L"Gate ":r.level==10?L"Bin A ":r.level==9?L"Carrier ":L"Wall 1 ")+std::to_wstring(ar.brokenBonds[0])+
             (r.level==14?L"  /  Beam B ":r.level==13?L"  /  Upper tray ":r.level==11?L"  /  Apron A ":r.level==10?L"  /  Bin B ":r.level==9?L"  /  Tray ":L"  /  2 ")+std::to_wstring(ar.brokenBonds[1])+
             (r.level==14?L"  /  Other ":r.level==13?L"  /  Lower tray ":r.level==11?L"  /  Apron B ":r.level==10?L"  /  Tiles ":r.level==9?L"  /  Trip tiles ":L"  /  3 ")+std::to_wstring(ar.brokenBonds[2])+L"     "+(ar.freeSmash?L"Explore":ar.contract.enabled?L"Hit "+std::to_wstring(ar.contract.groups)+L" targets; move "+std::to_wstring(ar.contract.displaced):L"Hit 2+ targets; move 100 grains"),RGB(135,172,175),14);
@@ -355,7 +367,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
             b.text(bx,y+58,L"APRON "+std::to_wstring(r.apronStock)+L" / HELD "+std::to_wstring(ar.siloRecovered)+L"/"+std::to_wstring(siloRecoveryGoal),
                 ar.siloRecoveryCleared?RGB(101,230,174):RGB(205,221,221),14);
         } else if(r.level==16)b.text(bx,y+58,L"FLANKS MOVED "+std::to_wstring(ar.movedGrains[0])+L"/50 & "+std::to_wstring(ar.movedGrains[1])+L"/50",RGB(205,221,221),14);
-        else b.text(bx,y+58,r.level==12?L"STOCK LOAD  "+std::to_wstring(int(r.stockLoad*100))+L"%":L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
+        else b.text(bx,y+58,r.level==12?L"STOCK LOAD  "+std::to_wstring(int(r.stockLoad*100))+L"%":L"DISPLACED TARGET   "+std::to_wstring(ar.displacedTargets()),RGB(205,221,221),14);
         const auto chainText=ar.freeSmash?L"PRACTICE x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain):
             L"CHAIN x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain)+L" +"+std::to_wstring(ar.chainBonus);
         if(r.level==15&&ar.contract.enabled){
@@ -436,6 +448,9 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
     b.text(18,44,L"Click to cycle / drag to arrange",muted);
     b.text(18,61,shelf.empty()?L"PgUp/PgDn copies; L load":shelf,muted,12);
     b.text(left,38,L"Z undo "+std::to_wstring(a.undoCount())+L"   Y redo "+std::to_wstring(a.redoCount()),gold,14);
+    const auto moving=a.movementRows();
+    if(a.groupMoving())b.text(left+212,38,L"G GROUP: "+std::to_wstring(moving.size())+L" solids",RGB(119,235,231),14,FW_BOLD);
+    else b.text(left+212,38,L"G: target group move",muted,14);
     auto ws=[](const std::string& str){return std::wstring(str.begin(),str.end());};
     b.text(18,78,L"Object "+std::to_wstring(a.row+1)+L" / "+std::to_wstring(a.rows()),ink,18,FW_BOLD);
     b.text(18,104,a.row==0?L"Seed / contract settings":a.isSolid()?L"Solid / target "+std::to_wstring(a.draft.solids[a.row-1].target):L"Finite loose stock",gold);
@@ -447,14 +462,16 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
         b.text(18,y,ws(a.fieldName(f)),f==a.field?gold:ink,fieldFont);
         b.text(255,y,std::to_wstring(a.value(f)),f==a.field?gold:ink,fieldFont);
     }
-    b.text(18,h-174,L"W/X depth   A/D side   Q/E height",muted,14);
+    b.text(18,h-174,L"W/X A/D Q/E move   G group",muted,14);
     b.text(18,h-151,L"Up/Down object   Left/Right field",muted,14);
     b.text(18,h-128,L"+/- edit / Shift x5   I/O insert / F clone",muted,14);
     b.text(18,h-105,L"R rotate   Del remove   S save   L load",muted,14);
     b.text(18,h-82,L"Enter apply (paused)   Esc discard",gold,14);
     b.text(18,h-49,ws(a.status),ink,14);
     // Colour by actual source identity; selected authored bounds are overlaid.
-    auto colour=[](uint32_t source){
+    auto colour=[&](uint32_t source){
+        const auto protectedGroup=a.draft.contract.protectedGroup;
+        if(a.draft.contract.enabled&&protectedGroup>0&&source==arcadeTargetFirst+unsigned(protectedGroup-1))return RGB(81,201,114);
         return source==arcadeStockId?RGB(218,173,91):source==arcadeTargetFirst?RGB(208,108,75):
             source==arcadeTargetFirst+1?RGB(116,186,207):source==arcadeTargetFirst+2?RGB(170,148,214):RGB(85,130,130);
     };
@@ -482,8 +499,9 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
             b.line(p2,p3,colour,thickness);b.line(p3,p0,colour,thickness);
             if(saved)RestoreDC(b.dc,saved);
         };
-        if(a.row)outline(a.bounds(a.row),gold,2);
-        if(a.drag&&(a.drag->dx||a.drag->dy||a.drag->dz))outline(a.dragBounds(),RGB(119,235,231),3);
+        for(const auto r:moving)outline(a.bounds(r),r==a.row?gold:RGB(119,235,231),2);
+        if(a.drag&&(a.drag->dx||a.drag->dy||a.drag->dz))
+            for(const auto r:moving)outline(a.dragBounds(r),RGB(119,235,231),3);
     }
     b.text(left,14,std::to_wstring(a.preview.pos.size())+L" grains / "+std::to_wstring(a.preview.links.size())+L" links",ink,17,FW_BOLD);
 }
@@ -527,6 +545,7 @@ struct Window {
         if(k=='Q')a.nudge(0,-delta,0);
         if(k=='E')a.nudge(0,delta,0);
         if(k=='F')a.duplicate();
+        if(k=='G')a.toggleGroupMove();
         if(k=='R')a.quarterTurn();
         if(k==VK_DELETE)a.remove();
         if(k=='Z')a.undo();
@@ -768,6 +787,55 @@ int workshopDragWitness(){
            <<count<<" original stock preserved six CUDA steps, bad identities 0\n";
     return receipt?0:216;
 }
+// Actual workshop keys and pointer mapping, staged multi-section translation
+// and the ordinary apply/reset path. No foreground or authored score edits.
+int workshopGroupWitness(){
+    Window v;v.run.selectLevel(4);v.openWorkshop();
+    auto& a=*v.workshop;
+    auto spec=workshopStarter();spec.solids.push_back({0,1,0,65,-3,82,-20,4,5,4});
+    if(!a.replace(spec))return 341;
+    const auto initial=a.preview;
+    const auto last=spec.solids.size(), history=a.undoCount();
+    const WorkshopLayout layout(1120,760);
+    const auto p=layout.point(1,-.03f,.82f),q=layout.point(1,-.01f,.84f);
+    if(!layout.click(a,p.x,p.y)||a.row!=last)return 342;
+    v.workshopKey('G');
+    if(!a.groupMoving()||a.movementRows()!=std::vector<size_t>{1,last})return 343;
+    const auto before=a.draft;
+    v.workshopKey('D');
+    if(a.draft.solids[0].x!=before.solids[0].x+1||a.draft.solids[last-1].x!=before.solids[last-1].x+1||
+       a.undoCount()!=history+1||a.preview.source!=initial.source)return 344;
+    v.workshopKey('Z');
+    if(a.draft.solids[0].x!=before.solids[0].x||a.redoCount()!=1)return 345;
+    if(a.nudge(-50,0,0)||a.redoCount()!=1||a.draft.solids[last-1].x!=before.solids[last-1].x)return 346;
+    if(!layout.press(a,p.x,p.y)||!layout.move(a,q.x,q.y)||a.movementRows().size()!=2||a.undoCount()!=history)return 347;
+    const auto offset=*a.drag;
+    if(offset.dx<1||offset.dx>3||offset.dy<1||offset.dy>3)return 348;
+    Bitmap b(1120,760);renderWorkshop(b,a);if(!b.save("workshop-group-preview.bmp"))return 349;
+    if(!layout.release(a,q.x,q.y)||a.undoCount()!=history+1||a.redoCount()||
+       a.draft.solids[0].x!=before.solids[0].x+offset.dx||a.draft.solids[last-1].x!=before.solids[last-1].x+offset.dx||
+       a.draft.solids[0].y!=before.solids[0].y+offset.dy||a.draft.solids[last-1].y!=before.solids[last-1].y+offset.dy)return 350;
+    const auto expected=a.preview.pos.size(),links=a.preview.links.size();
+    if(a.preview.source!=initial.source||a.preview.phase!=initial.phase)return 351;
+    v.workshopKey(VK_RETURN);
+    if(v.workshop||v.run.level!=15||!v.run.paused||v.run.scene.pos.size()!=expected||v.run.scene.links.size()!=links)return 352;
+    v.run.paused=false;for(int i=0;i<6;++i)v.run.advance(0,0,true);
+    auto stockCount=[&](){
+        unsigned stock=0;std::vector<bool> seen(expected+1,false);
+        for(const auto& g:v.run.sample){
+            if(!g.id||g.id>expected||seen[g.id]||v.run.scene.source[g.id-1]!=g.source||
+               !std::isfinite(g.position.x)||!std::isfinite(g.position.y)||!std::isfinite(g.position.z))return 0u;
+            seen[g.id]=true;stock+=g.source==arcadeStockId;
+        }
+        return stock;
+    };
+    if(v.run.ticks!=6||stockCount()!=3400||v.run.arcade.stock!=3400||v.run.sample.size()!=expected||v.run.sim.stats().badParticles!=0)return 353;
+    v.run.reset();if(v.run.ticks||!v.run.paused||stockCount()!=3400)return 354;
+    std::ofstream out("workshop-group-witness.txt");
+    out<<"Target group moved 2 sections (dx "<<offset.dx<<" cm, dy "<<offset.dy<<" cm), atomic negative, undo, native apply and reset; "
+       <<expected<<" grains / "<<links<<" links; 3400 stock, zero bad particles\n";
+    return out?0:355;
+}
 LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(wnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
     auto* v=reinterpret_cast<Window*>(GetWindowLongPtrW(wnd,GWLP_USERDATA));
@@ -977,6 +1045,47 @@ int replayWitness(){
     r.selectLevel(15);ok &= r.replay.record(Rig::HeavyRam).finishes==2;
     out<<"qualified "<<ok<<std::endl;return ok?0:125;
 }
+// Hidden CUDA/GDI qualification of the authored selective contract, using ordinary controls.
+int selectiveWitness(){
+    std::ofstream out("selective-witness.txt");
+    if(!out)return 20;
+    std::ifstream input("examples/gritbreak/selective-relay-yard.arena");
+    if(!input)return 27;
+    const auto shipped=readArena(input);
+    if(shipped.contract.protectedGroup!=3)return 27;
+    Run r; Bitmap b(1120,760);
+    bool ok=true;
+    for(unsigned arm=0;arm<3;++arm){
+        auto recipe=shipped;
+        if(arm>0)recipe.contract.percent=20;
+        if(arm==2)recipe.contract.protectedGroup=1;
+        std::stringstream serial;writeArena(serial,recipe);
+        r.custom=readArena(serial);r.selectLevel(15);
+        const auto p=r.arcade.protectedIndex();
+        ok &= p==(arm==2?0:2)&&std::count(r.scene.source.begin(),r.scene.source.end(),arcadeStockId)==3400&&r.scene.pos.size()==13626&&r.scene.links.size()==77301;
+        render(b,r,false,true);ok &= b.save("selective-start"+std::to_string(arm)+".bmp");
+        r.paused=false;
+        // The same ordinary forward input is appropriate for one role configuration
+        // and reckless for the other. Stop on the real timed contract result.
+        for(unsigned t=0;t<1200&&r.playing();++t)r.advance(1.f,0.f,false);
+        const auto& a=r.arcade;
+        out<<"arm "<<arm<<" ticks "<<r.ticks<<" state "<<int(a.result)<<" protected "<<p+1
+           <<" broken "<<a.broken<<"/"<<a.required<<" per-target "<<a.brokenBonds[0]<<","<<a.brokenBonds[1]<<","<<a.brokenBonds[2]
+           <<" moved "<<a.movedGrains[0]<<","<<a.movedGrains[1]<<","<<a.movedGrains[2]
+           <<" limits "<<isolationDamageLimit(a.totalBonds[p])<<","<<isolationMoveLimit(a.targetGrains[p])
+           <<" stock "<<a.stock<<" bad "<<r.sim.stats().badParticles<<std::endl;
+        ok &= r.sim.stats().badParticles==0&&a.stock==3400;
+        const bool collateral=a.brokenBonds[p]>=isolationDamageLimit(a.totalBonds[p])||a.movedGrains[p]>=isolationMoveLimit(a.targetGrains[p]);
+        if(arm<2)ok &= a.result==ArcadeResult::Cleared&&!collateral&&a.brokenBonds[0]>0&&a.brokenBonds[1]>0;
+        if(arm==1)ok &= a.brokenBonds[0]>=chainThreshold(a.totalBonds[0])&&a.brokenBonds[1]>=chainThreshold(a.totalBonds[1])&&a.movedGrains[0]>=50&&a.movedGrains[1]>=50;
+        if(arm==2)ok &= a.result==ArcadeResult::Collateral&&collateral;
+        render(b,r,false,true);ok &= b.save("selective-end"+std::to_string(arm)+".bmp");
+        r.retry();
+        ok &= r.paused&&r.arcade.result==ArcadeResult::Active&&std::count(r.scene.source.begin(),r.scene.source.end(),arcadeStockId)==3400&&r.arcade.protectedIndex()==p&&r.arcade.broken==0;
+    }
+    out<<"qualified "<<ok<<std::endl;return ok?0:27;
+}
+
 int arenaWitness(const std::filesystem::path& path){
     std::ofstream out("arena-witness.txt");
     if(!out)return 20;
@@ -1539,6 +1648,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--workshop-shelf-witness")return workshopShelfWitness();
     if(std::wstring(args)==L"--workshop-pick-witness")return workshopPickWitness();
     if(std::wstring(args)==L"--workshop-drag-witness")return workshopDragWitness();
+    if(std::wstring(args)==L"--workshop-group-witness")return workshopGroupWitness();
     if(std::wstring(args)==L"--press-witness")return pressWitness();
     if(std::wstring(args)==L"--tour-witness")return tourWitness();
     if(std::wstring(args)==L"--salvage-witness")return salvageWitness();
@@ -1555,6 +1665,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--tail-witness")return tailWitness();
     if(std::wstring(args)==L"--lift-witness")return liftWitness();
     if(std::wstring(args)==L"--replay-witness")return replayWitness();
+    if(std::wstring(args)==L"--selective-witness")return selectiveWitness();
     if(std::wstring(args).rfind(L"--arena-witness ",0)==0){
         auto path=std::wstring(args).substr(16);
         if(path.size()>=2&&path.front()==L'"'&&path.back()==L'"')path=path.substr(1,path.size()-2);

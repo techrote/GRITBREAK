@@ -130,7 +130,8 @@ void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery,bool isol
         if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+arcadeTargetCount&&
            scene.source[link.b]==tag&&scene.mat[link.material].linkBreak>0&&
            !((scene.phase[link.a]&kFlagPinned)&&(scene.phase[link.b]&kFlagPinned))) {
-            ++totalBonds[tag-arcadeTargetFirst];++total;
+            ++totalBonds[tag-arcadeTargetFirst];
+            if(int(tag-arcadeTargetFirst)!=protectedIndex())++total;
         }
     }
     required=isolation?chainThreshold(totalBonds[0])+chainThreshold(totalBonds[1]):(total*unsigned(contract.enabled?contract.percent:arcadeTargetPercent)+99)/100;
@@ -138,8 +139,11 @@ void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery,bool isol
 void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sample,
                           std::span<const uint32_t> bits,float elapsed) {
     if(result!=ArcadeResult::Active)return;
+    const int protectedGroup=protectedIndex();
     if(bits.size()!=(scene.links.size()+31)/32||sample.size()!=scene.pos.size()||!required||
        !std::isfinite(elapsed)||elapsed<lastObservation||
+       (contract.enabled&&(contract.protectedGroup<0||contract.protectedGroup>3))||
+       (protectedGroup>=0&&(!totalBonds[protectedGroup]||!targetGrains[protectedGroup]))||
        (isolation&&(!totalBonds[0]||!totalBonds[1]||!totalBonds[2]||!targetGrains[2]))){
         result=ArcadeResult::Invalid;return;
     }
@@ -168,7 +172,8 @@ void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sam
         if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+arcadeTargetCount&&
            scene.source[link.b]==tag&&scene.mat[link.material].linkBreak>0&&
            !((scene.phase[link.a]&kFlagPinned)&&(scene.phase[link.b]&kFlagPinned))) {
-            ++damaged[tag-arcadeTargetFirst];++count;
+            ++damaged[tag-arcadeTargetFirst];
+            if(int(tag-arcadeTargetFirst)!=protectedGroup)++count;
         }
     }
     // A stale/reset/corrupt mask cannot silently reduce a running contract.
@@ -181,7 +186,7 @@ void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sam
     // of old observations from creating credit. No dependence on sample order.
     if(chainLength&&elapsed-lastChainTime>arcadeChainWindow)chainLength=0;
     for(unsigned i=0;i<arcadeTargetCount;++i){
-        if(isolation&&i==2)continue; // protected core cannot earn bonus
+        if((isolation&&i==2)||int(i)==protectedGroup)continue; // protected structure cannot earn bonus
         const unsigned bit=1u<<i;
         if(!totalBonds[i]||(chainGroups&bit)||damaged[i]<chainThreshold(totalBonds[i]))continue;
         chainGroups|=bit;
@@ -225,9 +230,14 @@ void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sam
         else if(damaged[0]>=chainThreshold(totalBonds[0])&&damaged[1]>=chainThreshold(totalBonds[1])&&
                 moved[0]>=isolationMovedEach&&moved[1]>=isolationMovedEach)result=ArcadeResult::Cleared;
     }else if(!freeSmash){
-        const auto displaced=moved[0]+moved[1]+moved[2];
-        const unsigned engaged=(damaged[0]>0)+(damaged[1]>0)+(damaged[2]>0);
-        if(contract.enabled&&elapsed>=float(contract.seconds))result=ArcadeResult::Expired;
+        const auto displaced=displacedTargets();
+        unsigned engaged=0;for(unsigned i=0;i<arcadeTargetCount;++i)
+            if(int(i)!=protectedGroup&&damaged[i]>0)++engaged;
+        // A protected structure is real and destructible. Collateral failure
+        // wins over simultaneous completion and never contributes to score.
+        if(protectedGroup>=0&&(damaged[protectedGroup]>=isolationDamageLimit(totalBonds[protectedGroup])||
+           moved[protectedGroup]>=isolationMoveLimit(targetGrains[protectedGroup])))result=ArcadeResult::Collateral;
+        else if(contract.enabled&&elapsed>=float(contract.seconds))result=ArcadeResult::Expired;
         else if(broken>=required&&engaged>=unsigned(contract.enabled?contract.groups:2)&&
                 displaced>=unsigned(contract.enabled?contract.displaced:100))result=ArcadeResult::Cleared;
         else if(!contract.enabled&&elapsed>=arcadeDuration)result=ArcadeResult::Expired;

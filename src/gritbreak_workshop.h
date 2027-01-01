@@ -45,6 +45,28 @@ struct ArenaWorkshop {
     Scene preview;
     size_t row=0, field=0;
     std::string status="Staged only";
+    // Ephemeral authoring scope, not a serialized arena property or physics state.
+    // Only selected target solids can activate group movement; all matching source
+    // objects translate together, including separated support pieces.
+    bool groupMove=false;
+    bool canGroupMove()const{return isSolid()&&draft.solids[row-1].target>=0;}
+    void normalizeMovementScope(){if(!canGroupMove())groupMove=false;}
+    bool groupMoving()const{return groupMove&&canGroupMove();}
+    bool toggleGroupMove(){
+        if(!canGroupMove()){groupMove=false;status="Select a breakable target solid first";return false;}
+        groupMove=!groupMove;
+        status=groupMove?"Target group move: nudge or drag":"Single object move";
+        return true;
+    }
+    std::vector<size_t> movementRows()const{
+        if(!row)return {};
+        if(!groupMoving())return {row};
+        const int target=draft.solids[row-1].target;
+        std::vector<size_t> out;
+        for(size_t i=0;i<draft.solids.size();++i)
+            if(draft.solids[i].target==target)out.push_back(i+1);
+        return out;
+    }
     // History owns only authored descriptors and selection; native Scene is rebuilt.
     static constexpr size_t historyLimit=32;
     struct Checkpoint { ArenaSpec draft; size_t row,field; };
@@ -64,7 +86,7 @@ struct ArenaWorkshop {
             remember(to);
             draft=std::move(next);preview=std::move(built);
             row=std::min(nextRow,rows()-1);field=std::min(nextField,fields()-1);
-            from.pop_back();status=label;return true;
+            normalizeMovementScope();from.pop_back();status=label;return true;
         }catch(const std::runtime_error& e){status=e.what();return false;}
     }
     bool undo(){return restore(undoHistory,redoHistory,"Undid staged edit");}
@@ -72,11 +94,11 @@ struct ArenaWorkshop {
     explicit ArenaWorkshop(ArenaSpec a):draft(std::move(a)),preview(authoredArena(draft)){}
     size_t rows()const{return 1+draft.solids.size()+draft.stock.size();}
     bool isSolid()const{return row>0&&row<=draft.solids.size();}
-    size_t fields()const{return row==0?6:isSolid()?10:6;}
-    void selectRow(int d){row=(row+rows()+(d>0?1:rows()-1))%rows();field=0;}
+    size_t fields()const{return row==0?7:isSolid()?10:6;}
+    void selectRow(int d){row=(row+rows()+(d>0?1:rows()-1))%rows();field=0;normalizeMovementScope();}
     void selectField(int d){field=(field+fields()+(d>0?1:fields()-1))%fields();}
     static int& contractField(ArenaContract& c,size_t f){
-        int* values[]={&c.enabled,&c.percent,&c.groups,&c.displaced,&c.seconds};
+        int* values[]={&c.enabled,&c.percent,&c.groups,&c.displaced,&c.seconds,&c.protectedGroup};
         return *values[f-1];
     }
     static int& solidField(ArenaSolid& o,size_t f){
@@ -89,7 +111,7 @@ struct ArenaWorkshop {
     const char* fieldName(size_t f)const{
         static const char* solid[]={"Target","Material","Support","Seam %","Centre X (cm)","Centre Y","Centre Z","Width cells","Height cells","Depth cells"};
         static const char* stock[]={"Count","Min X (cm)","Bottom Y","Min Z","Max X","Max Z"};
-        static const char* world[]={"Seed","Custom contract (0/1)","Required fracture %","Distinct groups","Moved grains","Time limit (s)"};
+        static const char* world[]={"Seed","Custom contract (0/1)","Required fracture %","Distinct groups","Moved grains","Time limit (s)","Protect (0=off,1-3)"};
         return row==0?world[f]:isSolid()?solid[f]:stock[f];
     }
     long long value(size_t f)const{
@@ -119,7 +141,7 @@ struct ArenaWorkshop {
         if(candidates.empty()){status="No object at this point";return false;}
         auto it=std::find(candidates.begin(),candidates.end(),row);
         row=(it!=candidates.end()&&++it!=candidates.end())?*it:candidates.front();
-        field=0;
+        field=0;normalizeMovementScope();
         status=candidates.size()>1?"Overlapping bounds: click again to cycle":"Selected object";
         return true;
     }
@@ -145,12 +167,13 @@ struct ArenaWorkshop {
         if(drag->dx||drag->dy||drag->dz)status="Release pointer to validate placement";
         return true;
     }
-    Bounds dragBounds()const{
-        auto b=bounds(drag->row);
+    Bounds dragBounds(size_t r)const{
+        auto b=bounds(r);
         const float dx=drag->dx*.01f,dy=drag->dy*.01f,dz=drag->dz*.01f;
         b.x0+=dx;b.x1+=dx;b.y0+=dy;b.y1+=dy;b.z0+=dz;b.z1+=dz;
         return b;
     }
+    Bounds dragBounds()const{return dragBounds(drag->row);}
     bool finishDrag(bool front,float x,float yz){
         if(!dragTo(front,x,yz)){cancelDrag();return false;}
         const auto move=*drag;drag.reset();
@@ -180,7 +203,7 @@ struct ArenaWorkshop {
             auto built=authoredArena(candidate);
             remember(undoHistory);redoHistory.clear();
             draft=std::move(candidate);preview=std::move(built);
-            row=std::min(row,rows()-1);field=std::min(field,fields()-1);status="Valid staged geometry";return true;}
+            row=std::min(row,rows()-1);field=std::min(field,fields()-1);normalizeMovementScope();status="Valid staged geometry";return true;}
         catch(const std::runtime_error& e){status=e.what();return false;}
     }
     bool change(int delta){
@@ -217,9 +240,14 @@ struct ArenaWorkshop {
             status="Move outside authoring range";return false;
         }
         auto a=draft;
-        if(isSolid())translate(a.solids[row-1],dx,dy,dz);
-        else translate(a.stock[row-1-a.solids.size()],dx,dy,dz);
-        return replace(std::move(a));
+        const bool group=groupMoving();
+        for(const auto r:movementRows()){
+            if(r<=a.solids.size())translate(a.solids[r-1],dx,dy,dz);
+            else translate(a.stock[r-1-a.solids.size()],dx,dy,dz);
+        }
+        const bool ok=replace(std::move(a));
+        if(ok&&group&&(dx||dy||dz))status="Moved complete target group";
+        return ok;
     }
     bool duplicate(){
         if(!row){status="Select an object to duplicate";return false;}
@@ -246,7 +274,7 @@ struct ArenaWorkshop {
             if(solid){auto o=a.solids[row-1];translate(o,d.x,0,d.z);a.solids.push_back(o);}
             else{auto o=a.stock[row-1-a.solids.size()];translate(o,d.x,0,d.z);a.stock.push_back(o);}
             if(replace(std::move(a))){
-                row=solid?draft.solids.size():rows()-1;field=0;
+                row=solid?draft.solids.size():rows()-1;field=0;normalizeMovementScope();
                 status="Duplicated at nearest legal 5 cm offset";return true;
             }
         }
@@ -264,7 +292,7 @@ struct ArenaWorkshop {
             auto a=draft;
             if(loose)a.stock.push_back({100,x,0,z,x+10,z+10});
             else a.solids.push_back({0,1,1,70,x,5,z,4,5,4});
-            if(replace(std::move(a))){row=loose?rows()-1:draft.solids.size();field=0;return true;}
+            if(replace(std::move(a))){row=loose?rows()-1:draft.solids.size();field=0;normalizeMovementScope();return true;}
         }
         status="No legal free placement or authoring budget exhausted";return false;
     }
