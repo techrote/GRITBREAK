@@ -19,6 +19,7 @@
 #include "gritbreak_workshop.h"
 #include "gritbreak_tour.h"
 #include "gritbreak_salvage.h"
+#include "gritbreak_domino.h"
 #include "gritbreak_replay.h"
 
 namespace {
@@ -32,6 +33,7 @@ struct Run {
     ArcadeScore arcade;
     ContractTour tour;
     SalvageJob salvage;
+    DominoJob domino;
     AuthoredReplay replay;
     std::vector<uint32_t> brokenBits;
     std::vector<ParticleSample> sample;
@@ -45,11 +47,11 @@ struct Run {
     Run(){select(false);}
     void select(bool catchhouse,bool withNet=true){selectLevel(catchhouse?2:1,withNet);}
     bool arcadeMode() const{return level==4||level==8||level==9||level==10||level==11||level==12||level==13||level==14||level==15||level==16;}
-    bool playing() const{return salvage.active?salvage.result==SalvageResult::Active:arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
+    bool playing() const{return domino.active?domino.result==DominoResult::Active:salvage.active?salvage.result==SalvageResult::Active:arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
     float driveGain(bool boost) const{return boost?1.f:(level==2?.15f:level==3?.19f:arcadeMode()?profile(rig).precision:.24f);}
     void selectLevel(int which,bool modifier=true){
         if(which==15&&!custom)return;
-        tour.cancel();salvage.cancel();
+        tour.cancel();salvage.cancel();domino.cancel();
         level=which;
         if(level==15)replay.select(*custom);
         rig=Rig::HeavyRam;
@@ -73,6 +75,7 @@ struct Run {
         params.gripCount=0;
         reset();
     }
+    void startDomino(bool held=false){selectLevel(13,!held);domino.begin();reset();}
     void startSalvage(bool held=false){selectLevel(11,!held);rig=Rig::BroadRoller;salvage.begin();reset();}
     void startTour(){
         selectLevel(ContractTour::rooms.front());tour.begin();
@@ -87,8 +90,8 @@ struct Run {
         return true;
     }
     void retry(){if(tour.finished())startTour();else reset();}
-    void toggleFree(){tour.cancel();salvage.cancel();arcade.freeSmash=!arcade.freeSmash;reset();}
-    void selectRig(Rig wanted){if(!salvage.active&&!tour.finished()&&arcadeMode()&&level!=14&&rig!=wanted){rig=wanted;reset();}}
+    void toggleFree(){tour.cancel();salvage.cancel();domino.cancel();arcade.freeSmash=!arcade.freeSmash;reset();}
+    void selectRig(Rig wanted){if(!domino.active&&!salvage.active&&!tour.finished()&&arcadeMode()&&level!=14&&rig!=wanted){rig=wanted;reset();}}
     void read(float dt){
         // stageBroken precedes the synchronous snapshot on the same stream,
         // so the bits and positions belong to the same completed solver step.
@@ -99,6 +102,7 @@ struct Run {
                 if((level==16||arcade.contract.enabled)&&sim.stats().badParticles)arcade.result=ArcadeResult::Invalid;
                 else arcade.observe(scene,sample,brokenBits,driver.elapsed);
                 if(level==15)replay.finish(rig,arcade,ticks);
+                if(level==13&&domino.active)domino.observe(scene,arcade,sample,driver,ticks,sim.stats().badParticles);
             }
             if(level==11){
                 apronStock=static_cast<unsigned>(std::count_if(sample.begin(),sample.end(),inSiloApron));
@@ -120,7 +124,7 @@ struct Run {
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
         if(arcadeMode())arcade.reset(scene,arcade.freeSmash,level==11,level==16,level==15?custom->contract:ArenaContract{});
         platen=pressTop;params.gripCount=0;params.ball=false;
-        ticks=0; apronStock=0;stockLoad=0; salvage.reset();paused=true; read(0);
+        ticks=0; apronStock=0;stockLoad=0; salvage.reset();domino.reset();paused=true; read(0);
     }
     void advance(float x,float z,bool brake,float lift=0){
         if(paused||!playing())return;
@@ -131,6 +135,7 @@ struct Run {
             params.grips[0]=scene.grips[0];params.grips[0].center.y=platen;
             driver.elapsed+=frameDt;
         }else driver.step(params,x,z,brake,frameDt,scene.substeps,lift,stockLoad);
+        if(domino.active)domino.drive(driver.position,driver.velocity,driver.elapsed);
         sim.step(params,scene.substeps);
         ++ticks;
         // Match the established witness's 10 Hz receiver observation. Render reads faster separately.
@@ -227,6 +232,62 @@ const wchar_t* gateLabel(ReceiverGate gate){
     }
     return L"";
 }
+// First Shift foreground uses the same native score/observer as the existing
+// optional tour. Only the explanation and presentation differ from free play.
+void renderShiftHeader(Bitmap& b,const ShiftBrief& v){
+    const auto aqua=RGB(185,219,215),green=RGB(101,230,174);
+    const std::wstring title=v.state==ShiftState::Complete?L"FIRST SHIFT / TWO JOBS SIGNED OFF":
+        L"FIRST SHIFT / JOB "+std::to_wstring(v.stage)+L" OF 2: "+(v.press?L"PRESS CERTIFICATION":L"YARD CLEARANCE");
+    b.text(20,43,title,green,17,FW_BOLD);
+    b.text(20,64,v.state==ShiftState::Complete?L"Both contracts cleared. Beat the total time or choose any arena.":
+        v.press?L"Learn the press: crush both beams and move their fragments.":
+        L"Finish the shift: fracture two walls, displace debris, bank the job.",aqua,15);
+    b.text(20,84,v.state==ShiftState::Complete?L"G / R  New shift   1-4  Choose arena   F  Practice":
+        v.press?L"Enter start / pause   Hold Q lower   E lift   Tab survey   H bank   R retry":
+        L"Enter start / pause   WASD steer   Shift boost   Q/E lift   H bank   R retry",aqua,14);
+    b.text(20,104,L"JOB STAMPS  "+std::to_wstring(v.banked)+L"/2  |  G restart shift   1-4 arenas   F practice   T workshop",
+        RGB(205,221,221),13,FW_BOLD);
+}
+void renderShiftOutcome(Bitmap& b,const ShiftBrief& v,const Run& r,int y){
+    const auto green=RGB(101,230,174),gold=RGB(240,194,99),red=RGB(248,112,87),muted=RGB(154,183,185);
+    if(v.state==ShiftState::Complete){
+        b.text(20,y+8,L"SHIFT COMPLETE - TWO JOBS BANKED",green,20,FW_BOLD);
+        b.text(20,y+39,L"PRESS   "+decimal(v.seconds[0])+L" s     YARD   "+decimal(v.seconds[1])+L" s   |   TOTAL   "+
+            decimal(v.seconds[0]+v.seconds[1])+L" s",RGB(215,235,236),17,FW_BOLD);
+        b.text(20,y+72,L"G or R  Try for a faster shift  /  1-4  Other arenas  /  F  Practice",muted,14);
+        return;
+    }
+    const bool cleared=v.state==ShiftState::AwaitBank,failed=v.state==ShiftState::Retry;
+    std::wstring status=cleared?(v.stage==1?L"PRESS PASSED - H TO BANK & UNLOCK YARD":L"YARD PASSED - H TO BANK & FINISH SHIFT"):
+        failed?(r.arcade.result==ArcadeResult::Expired?L"TIME UP - R RETRY JOB":L"JOB INVALID - R RETRY"):
+        v.state==ShiftState::Ready?L"JOB READY - ENTER TO START":
+        v.state==ShiftState::Paused?L"JOB PAUSED - ENTER TO RESUME":L"COMPLETE ALL THREE JOB GATES";
+    b.text(20,y+8,status,cleared?green:failed?red:gold,20,FW_BOLD);
+    const int clockX=b.w-192, step=(clockX-24)/3, barW=step-12;
+    const std::array<const wchar_t*,3> labels{L"FRACTURE",L"TARGETS HIT",L"DEBRIS MOVED"};
+    for(int k=0;k<3;++k){
+        int x=20+k*step;const auto g=v.goals[size_t(k)];
+        b.text(x,y+36,std::wstring(labels[size_t(k)])+L" "+std::to_wstring(g.current)+L"/"+std::to_wstring(g.required),
+            g.met()?green:muted,13,FW_BOLD);
+        b.fill(x,y+57,barW,6,RGB(48,62,64));
+        const auto ratio=g.required?std::clamp(float(g.current)/g.required,0.f,1.f):0.f;
+        b.fill(x,y+57,int(barW*ratio),6,g.met()?green:gold);
+    }
+    b.text(clockX,y+36,L"TIME LEFT "+decimal(v.remaining)+L"s",v.remaining<15?red:muted,14,FW_BOLD);
+    b.text(clockX,y+54,L"JOBS "+std::to_wstring(v.banked)+L"/2 BANKED",green,13,FW_BOLD);
+    const wchar_t* hint=L"Enter to run the clock.";
+    switch(v.next){
+        case ShiftNext::Resume:hint=L"Enter to resume your job.";break;
+        case ShiftNext::TouchGroups:hint=v.press?L"Hold Q until the press contacts both beams.":L"Steer toward a different wall; use Shift for full impact.";break;
+        case ShiftNext::Fracture:hint=v.press?L"Keep lowering the press until the fracture gate is complete.":L"Reverse and line up another impact; lift to reach upper courses.";break;
+        case ShiftNext::Displace:hint=v.press?L"Continue crushing or raise and lower the press to move fragments.":L"Push broken target material out of its initial position.";break;
+        case ShiftNext::Observe:hint=L"All targets reached; waiting for native result.";break;
+        case ShiftNext::Bank:hint=v.stage==1?L"H accepts this real result and opens the next job.":L"H accepts the final result and shows your shift time.";break;
+        case ShiftNext::Retry:hint=L"R retries this job; banked work is retained.";break;
+        default:break;
+    }
+    b.text(20,y+77,hint,cleared?green:failed?red:muted,14);
+}
 void render(Bitmap& b,const Run& r,bool top,bool boost){
     const int w=b.w,h=b.h;
     b.clear(RGB(14,19,23));
@@ -255,6 +316,12 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         quad(-.10f,bayMin.z,bayMax.x,bayMax.z,earned?RGB(32,72,56):RGB(57,52,35),
             earned?RGB(101,230,174):RGB(155,121,62));
         if(r.salvage.active)quad(salvageExit,bayMin.z,bayMax.x,bayMax.z,RGB(35,64,74),RGB(119,205,232));
+    }
+    if(r.domino.active){
+        // The strike/retreat zones are advisory scoring boundaries only.
+        quad(bayMin.x,bayMin.z,dominoPark,bayMax.z,RGB(26,63,65),RGB(104,197,201));
+        quad(dominoPark,bayMin.z,dominoLine,bayMax.z,RGB(67,54,32),RGB(199,166,82));
+        b.line(p(dominoLine,0,bayMin.z),p(dominoLine,0,bayMax.z),RGB(250,166,80),3);
     }
     if(!r.driver.tailings)b.line(p(-1.24f,0,0),p(-.16f,0,0),RGB(120,133,136),2);
     // Lift footprint identifies the horizontal position.
@@ -306,12 +373,16 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         b.text(x+8,14,i==1?L"1 SLUICE":i==2?L"2 NET":i==3?L"3 MUD":L"4 SMASH",RGB(185,219,215),12,FW_BOLD);
     }
     b.text(20,12,r.arcadeMode()?(r.level==16?L"GRITBREAK  /  ISOLATION WORKS":r.level==15?L"GRITBREAK  /  CUSTOM ARENA":r.level==14?L"GRITBREAK  /  PRESS HALL":r.level==13?L"GRITBREAK  /  CANTILEVER HALL":r.level==12?L"GRITBREAK  /  SCRAP BANK":r.level==11?L"GRITBREAK  /  SILO SPILL":r.level==10?L"GRITBREAK  /  TWIN BINS":r.level==9?L"GRITBREAK  /  TRIPWORKS":r.level==8?L"GRITBREAK  /  TRANSFER WORKS":L"GRITBREAK  /  ARCADE YARD"):r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
+    const auto shift=firstShiftBrief(r.tour,r.level,r.arcade,r.paused,r.driver.elapsed);
+    if(shift.visible())renderShiftHeader(b,shift);
+    else {
     b.text(20,43,r.level==14?L"Q lower / E raise broad hydraulic platen    Tab survey view    Enter pause":L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
     b.text(20,64,r.arcadeMode()?L"Q / E  Lift   Enter  Pause   R  Reset   F  Free / contract   1-3 Legacy   4 Arcade":
         L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1-3 Legacy     4 Arcade     Esc  Exit",RGB(154,183,185),15);
     if(r.arcadeMode())b.text(20,84,r.level==15?L"5/6/7 Rigs / 4 Yard / 1-3 Legacy / C Custom / F free or contract / R restore":r.level==14?L"4 Yard / 1-3 Legacy / F free or contract / P Press Hall / R restore":L"5 Ram / 6 Roller / 7 Striker / 8 Transfer / 9 Tripworks / 0 Twin / B Silo / N Bank / M Tower / P Press",RGB(185,219,215),14);
     if(r.salvage.active)b.text(20,104,L"SALVAGE: breach / settle 100 grains / stop in blue exit within 12s",RGB(101,230,174),13,FW_BOLD);
-    else if(!r.tour.active)b.text(20,104,L"G: Demolition tour    K: Silo salvage    I: Isolation Works",RGB(185,219,215),13);
+    else if(r.domino.active)b.text(20,104,L"DOMINO JOB: strike tower from west, retreat to teal bay, watch BOTH trays break",RGB(101,230,174),13,FW_BOLD);
+    else if(!r.tour.active)b.text(20,104,L"G: Demolition tour    J: Domino job    K: Silo salvage    I: Isolation Works",RGB(185,219,215),13);
     else {
         const auto count=r.tour.completed;
         const auto label=r.tour.finished()?L"TOUR COMPLETE  2/2  /  "+decimal(r.tour.totalSeconds())+L" s  /  G new tour":
@@ -319,12 +390,33 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
             (r.arcade.result==ArcadeResult::Cleared?L"H bank & continue":L"R retry stage");
         b.text(20,104,label,RGB(101,230,174),14,FW_BOLD);
     }
+    }
     if(r.level==9&&w>=990)b.text(w-515,84,L"Tripworks: lift Striker 53 cm",RGB(185,219,215),13);
     if(r.level==12&&w>=990)b.text(w-280,84,L"Sweep or bypass bank",RGB(185,219,215),13);
     if(r.level==11&&w>=990)b.text(w-320,84,L"Roller: raise slightly, drive left; withdraw",RGB(185,219,215),13);
     if(r.level==10&&w>=990)b.text(w-360,84,L"Twin Bins: lift Striker 53 cm; brake between bins",RGB(185,219,215),13);
     int y=h-100;
     b.fill(0,y,w,100,RGB(20,27,32));b.line({0,y},{w,y},RGB(62,82,88));
+    if(shift.visible()){renderShiftOutcome(b,shift,r,y);return;}
+    if(r.domino.active){
+        const auto& d=r.domino;const auto& e=d.evidence;
+        const bool done=d.result==DominoResult::Cleared,failed=d.result!=DominoResult::Active&&!done;
+        const wchar_t* status=done?L"DOMINO JOB COMPLETE":d.result==DominoResult::Intervened?L"STRIKE LINE / TRAY CONTACT - RETRY":
+           d.result==DominoResult::WrongOrder?L"WRONG COLLAPSE ORDER - RETRY":d.result==DominoResult::Expired?L"TIME UP - RETRY":
+           d.result==DominoResult::Invalid?L"INVALID NATIVE STOCK - RETRY":r.paused?L"READY - ENTER TO BEGIN":
+           !e.first[0]?L"STRIKE THE GOLD TOWER BASE":!e.first[2]||e.peakFallen<dominoFallenGoal?L"RETREAT - LET PHYSICS BREAK THE TRAYS":L"PARK IN TEAL BAY / SPACE BRAKE";
+        b.text(20,y+8,status,done?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
+        const wchar_t* names[]={L"TOWER",L"UPPER TRAY",L"LOWER TRAY"};
+        const int width=std::max(100,(w-36)/3);
+        for(unsigned i=0;i<3;++i){
+            const int x=20+int(i)*width;
+            b.text(x,y+35,std::wstring(names[i])+L" "+std::to_wstring(d.broken[i])+L"/101",e.first[i]?RGB(101,230,174):RGB(205,221,221),14,FW_BOLD);
+            b.fill(x,y+54,width-15,5,RGB(53,65,67));b.fill(x,y+54,int((width-15)*std::min(1.f,d.broken[i]/101.f)),5,e.first[i]?RGB(101,230,174):RGB(240,194,99));
+        }
+        b.text(20,y+72,L"Fallen tower grains "+std::to_wstring(e.peakFallen)+L"/500   |   "+decimal(r.driver.elapsed)+L"/15s   |   "+
+            (done?L"R run again":L"D/Right + Shift strike, A/Left retreat, Space brake; never cross orange line"),RGB(185,219,215),13);
+        return;
+    }
     if(r.arcadeMode()){
         const auto& ar=r.arcade;
         const auto state=ar.result;
@@ -440,12 +532,38 @@ struct WorkshopLayout {
         return false;
     }
 };
+void renderWorkshopContractBudget(Bitmap& b,const WorkshopContractBudget& a){
+    const auto gold=RGB(242,194,118),muted=RGB(153,181,182),ink=RGB(226,235,232),green=RGB(81,201,114);
+    b.clear(RGB(14,19,23));
+    b.text(20,16,L"WORKSHOP / CONTRACT BUDGET",gold,25,FW_BOLD);
+    b.text(20,50,a.custom?L"Custom timed contract / staged native starting census":L"Standard timed rules / this authored start defaults to free smash",muted,16);
+    b.text(20,83,L"Fracture: "+std::to_wstring(a.requiredBonds)+L" of "+std::to_wstring(a.eligibleBonds)+L" eligible bonds",ink,20,FW_BOLD);
+    b.text(20,114,L"Displace: "+std::to_wstring(a.requiredMoved)+L" of "+std::to_wstring(a.eligibleMovable)+L" movable target grains",ink,17);
+    b.text(20,142,L"Damage "+std::to_wstring(a.requiredGroups)+L" of "+std::to_wstring(a.eligibleGroups)+L" independent groups   |   "+std::to_wstring(a.seconds)+L" simulation seconds",ink,17);
+    const int c1=20,c2=b.w*39/100,c3=b.w*66/100;
+    b.text(c1,190,L"Target role",muted,15,FW_BOLD);
+    b.text(c2,190,L"Eligible bonds",muted,15,FW_BOLD);
+    b.text(c3,190,L"Movable grains",muted,15,FW_BOLD);
+    for(unsigned i=0;i<arcadeTargetCount;++i){
+        const int y=220+int(i)*38;const bool protect=int(i)==a.protectedIndex;
+        b.fill(14,y-4,b.w-28,33,RGB(32,43,46));
+        b.text(c1,y,L"Group "+std::to_wstring(i+1)+(protect?L" / PROTECT":a.bonds[i]?L" / target":L" / absent"),protect?green:ink,16,FW_BOLD);
+        b.text(c2,y,std::to_wstring(a.bonds[i]),ink,16);
+        b.text(c3,y,std::to_wstring(a.movable[i]),ink,16);
+    }
+    if(a.protectedIndex>=0)b.text(20,344,L"COLLATERAL LOSS AT "+std::to_wstring(a.protectedBondLoss)+L" broken bonds OR "+std::to_wstring(a.protectedMoveLoss)+L" moved grains",green,16,FW_BOLD);
+    b.text(20,376,L"Loose stock: "+std::to_wstring(a.looseStock)+L" grains (not counted as target displacement)",muted,15);
+    b.text(20,407,a.feasible?L"Census permits these thresholds; a successful drive is not guaranteed.":L"WARNING: native census cannot satisfy these thresholds.",a.feasible?ink:RGB(255,166,109),16);
+    b.text(20,438,L"Only a physical playtest establishes clearability.",muted,15);
+    b.text(20,b.h-37,L"V / Esc: return to exact unchanged staged layout",gold,16,FW_BOLD);
+}
 void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L""){
+    if(a.contractBudget){renderWorkshopContractBudget(b,*a.contractBudget);return;}
     const WorkshopLayout layout(b.w,b.h);const int w=b.w,h=b.h,left=layout.left,cw=layout.cw,ph=layout.ph;
     const auto gold=RGB(242,194,118),muted=RGB(153,181,182),ink=RGB(226,235,232);
     b.clear(RGB(14,19,23));
     b.text(18,12,L"ARENA WORKSHOP",gold,25,FW_BOLD);
-    b.text(18,44,L"Click to cycle / drag to arrange",muted);
+    b.text(18,44,L"Click / drag   |   V contract budget",muted);
     b.text(18,61,shelf.empty()?L"PgUp/PgDn copies; L load":shelf,muted,12);
     b.text(left,38,L"Z undo "+std::to_wstring(a.undoCount())+L"   Y redo "+std::to_wstring(a.redoCount()),gold,14);
     const auto moving=a.movementRows();
@@ -464,8 +582,8 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
     }
     b.text(18,h-174,L"W/X A/D Q/E move   G group",muted,14);
     b.text(18,h-151,L"Up/Down object   Left/Right field",muted,14);
-    b.text(18,h-128,L"+/- edit / Shift x5   I/O insert / F clone",muted,14);
-    b.text(18,h-105,L"R rotate   Del remove   S save   L load",muted,14);
+    b.text(18,h-128,a.groupMoving()?L"F single / Shift+F new group   I/O insert":L"+/- edit / Shift x5   I/O insert / F clone",muted,14);
+    b.text(18,h-105,a.groupMoving()?L"R/Shift+R turn   Del   S save   L load":L"R rotate   Del remove   S save   L load",muted,14);
     b.text(18,h-82,L"Enter apply (paused)   Esc discard",gold,14);
     b.text(18,h-49,ws(a.status),ink,14);
     // Colour by actual source identity; selected authored bounds are overlaid.
@@ -529,6 +647,8 @@ struct Window {
         if(!workshop)return;
         auto& a=*workshop;
         if(a.drag){a.cancelDrag();if(k==VK_ESCAPE)return;}
+        if(a.contractBudget){if(k==VK_ESCAPE||k=='V')a.closeContractBudget();return;}
+        if(k=='V'){a.openContractBudget();return;}
         if(k==VK_ESCAPE||k=='T'){workshop.reset();release();return;}
         if(k==VK_RETURN){run.custom=a.draft;run.selectLevel(15);workshop.reset();release();top=false;return;}
         if(k==VK_UP)a.selectRow(-1);
@@ -544,9 +664,9 @@ struct Window {
         if(k=='D')a.nudge(delta,0,0);
         if(k=='Q')a.nudge(0,-delta,0);
         if(k=='E')a.nudge(0,delta,0);
-        if(k=='F')a.duplicate();
+        if(k=='F'){if(delta==5)a.duplicateGroup();else a.duplicate();}
         if(k=='G')a.toggleGroupMove();
-        if(k=='R')a.quarterTurn();
+        if(k=='R')a.quarterTurn(delta==5);
         if(k==VK_DELETE)a.remove();
         if(k=='Z')a.undo();
         if(k=='Y')a.redo();
@@ -850,6 +970,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
         case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={800,540};return 0;}
         case WM_LBUTTONDOWN:
             if(v->workshop){
+                if(v->workshop->contractBudget)return 0;
                 RECT rc{};GetClientRect(wnd,&rc);
                 if(WorkshopLayout(rc.right,rc.bottom).press(*v->workshop,int(short(LOWORD(lp))),int(short(HIWORD(lp)))))SetCapture(wnd);
                 InvalidateRect(wnd,nullptr,FALSE);return 0;
@@ -892,6 +1013,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp=='R'){v->run.retry();v->release();}
                 if(wp=='G'){v->run.startTour();v->release();v->top=false;}
                 if(wp=='I'){v->run.selectLevel(16);v->release();v->top=false;}
+                if(wp=='J'){v->run.startDomino();v->release();v->top=false;}
                 if(wp=='K'){v->run.startSalvage();v->release();v->top=false;}
                 if(wp=='H'&&v->run.bankTour()){v->release();v->top=false;}
                 if(wp=='1'||wp=='2'||wp=='3'||wp=='4'||wp=='8'||wp=='9'||wp=='0'){v->run.selectLevel(wp=='0'?10:int(wp-'0'));v->release();v->top=false;}
@@ -1399,6 +1521,25 @@ int cantileverWitness(){
     out<<"valid "<<ok<<std::endl;return ok?0:27;
 }
 
+// Live qualification of only the new domino objective, when the shared CUDA lease permits.
+int dominoWitness(){
+    Run r;std::ofstream out("domino-witness.txt");if(!out)return 20;bool ok=true;
+    for(unsigned arm=0;arm<3;++arm){
+        r.startDomino(arm==2);r.paused=false;
+        for(unsigned t=0;t<270&&r.playing();++t){
+            const bool drive=arm&&t>=60&&t<155;
+            const bool forward=drive&&t<112&&r.driver.position.x<-.52f;
+            const bool reverse=drive&&t>=130;
+            r.advance(forward?1.f:reverse?-1.f:0,0,!(forward||reverse));
+        }
+        const auto& e=r.domino.evidence;
+        out<<"arm "<<arm<<" result "<<int(r.domino.result)<<" first "<<e.first[0]<<","<<e.first[1]<<","<<e.first[2]<<" fallen "<<e.peakFallen<<" maxX "<<e.maxX<<" clearance "<<e.clearance<<" final "<<e.x<<" speed "<<e.speed<<" stock "<<e.stock<<" bad "<<e.bad<<std::endl;
+        ok &= arm==1?r.domino.result==DominoResult::Cleared:r.domino.result==DominoResult::Active;
+        ok &= e.stock==5000&&!e.bad&&e.maxX<=dominoLine&&e.clearance>0;
+        r.retry();ok &= r.domino.active&&r.domino.result==DominoResult::Active&&!r.domino.evidence.first[0]&&r.paused&&r.ticks==0;
+    }
+    r.selectLevel(4);ok &= !r.domino.active;out<<"valid "<<ok<<std::endl;return ok?0:27;
+}
 int pressWitness(){
     Run r;Bitmap b(1120,760);std::ofstream out("press-witness.txt");if(!out)return 20;
     bool ok=true;std::array<unsigned,4> a{},c{},moved{},first{},high{};
@@ -1653,6 +1794,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--tour-witness")return tourWitness();
     if(std::wstring(args)==L"--salvage-witness")return salvageWitness();
     if(std::wstring(args)==L"--bank-witness")return bankWitness();
+    if(std::wstring(args)==L"--domino-witness")return dominoWitness();
     if(std::wstring(args)==L"--cantilever-witness")return cantileverWitness();if(std::wstring(args)==L"--silo-witness")return siloWitness();
     if(std::wstring(args)==L"--twinbins-witness")return twinWitness();
     if(std::wstring(args)==L"--transfer-witness")return transferWitness();
@@ -1682,6 +1824,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
         v.run.custom=readArena(input);
         v.run.selectLevel(15);
     }else if(command.rfind(L"--arena",0)==0)throw std::runtime_error("Usage: --arena filename");
+    else if(command.empty())v.run.startTour(); // First Shift only for ordinary interactive launch.
     WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));cls.lpszClassName=L"GritbreakVault";
     if(!RegisterClassW(&cls))return 1;
     HWND wnd=CreateWindowExW(0,cls.lpszClassName,L"GRITBREAK - Demolition arenas (T: Workshop)",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1120,760,nullptr,nullptr,inst,&v);

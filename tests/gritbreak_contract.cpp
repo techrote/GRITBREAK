@@ -16,7 +16,152 @@ using namespace gritbreak;
 static void require(bool ok,const char* why) {
     if (!ok) { std::cerr << why << '\n'; std::exit(1); }
 }
-int main() {
+static void groupCloneCheck() {
+    ArenaSpec a;a.seed=73;a.contract={1,1,2,50,20,0};
+    a.solids={{0,1,1,65,10,6,-20,4,6,4},{0,2,0,80,10,19,-20,4,4,4},
+              {1,1,1,80,90,10,25,5,10,5},{-1,3,2,100,20,2,-64,12,2,2}};
+    a.stock={{100,-30,0,-25,-10,-5}};
+    ArenaWorkshop edit(a);edit.row=2;
+    const auto before=edit.preview;
+    auto encode=[](const ArenaSpec& s){std::ostringstream out;writeArena(out,s);return out.str();};
+    const auto original=encode(a);
+    require(!edit.duplicateGroup()&&edit.undoCount()==0&&encode(edit.draft)==original,"group clone requires explicit G scope");
+    require(edit.toggleGroupMove()&&edit.duplicateGroup(),"complete assembly cloned into vacant tag");
+    require(edit.draft.solids.size()==a.solids.size()+2&&edit.undoCount()==1&&edit.redoCount()==0,"one atomic history entry for two clones");
+    require(edit.row==a.solids.size()+2&&edit.movementRows()==std::vector<size_t>{5,6}&&edit.groupMoving(),"selected copied member and independent group scope");
+    const auto& c=edit.draft.solids[4];const auto& d=edit.draft.solids[5];
+    require(c.target==2&&d.target==2&&c.x==20&&d.x==20&&c.z==-20&&d.z==-20,"nearest legal grid offset independent tag; 5cm and diagonal overlaps excluded");
+    require(c.y==a.solids[0].y&&d.y==a.solids[1].y&&c.material==1&&d.material==2&&c.support==1&&d.support==0&&c.seam==65&&d.seam==80&&c.nx==4&&c.ny==6&&c.nz==4&&d.nx==4&&d.ny==4&&d.nz==4,"full heterogeneous assembly descriptors retained");
+    require(edit.draft.contract==a.contract&&edit.draft.stock.size()==1&&edit.draft.stock.front().count==100,"contract and finite stock unchanged");
+    const auto cloned=edit.preview;
+    constexpr size_t cells=4*6*4+4*4*4;
+    require(cloned.pos.size()==before.pos.size()+cells,"actual native cells added only for cloned assembly");
+    const size_t originalSolids=before.pos.size()-100;
+    auto eq=[](auto v,auto w){return v.x==w.x&&v.y==w.y&&v.z==w.z&&v.w==w.w;};
+    for(size_t i=0;i<originalSolids;++i)require(eq(before.pos[i],cloned.pos[i])&&before.phase[i]==cloned.phase[i]&&before.source[i]==cloned.source[i],"old solid exact native coordinates and identities");
+    for(size_t i=0;i<cells;++i){
+        const auto v=before.pos[i],w=cloned.pos[originalSolids+i];
+        require(std::abs(w.x-v.x-.10f)<1e-6f&&w.y==v.y&&w.z==v.z&&w.w==v.w&&(before.phase[i]&0xffffu)==(cloned.phase[originalSolids+i]&0xffffu)&&cloned.source[originalSolids+i]==arcadeTargetFirst+2,"actual new cell positions, phases, fresh source ID");
+    }
+    for(size_t i=0;i<100;++i){const auto q=cloned.pos[originalSolids+cells+i];require(cloned.source[originalSolids+cells+i]==arcadeStockId&&q.x>=-.30f&&q.x<=-.10f&&q.z>=-.25f&&q.z<=-.05f,"finite original stock parcel remains in authored bounds");}
+    ArcadeScore score;score.reset(cloned,false,false,false,edit.draft.contract);
+    require(score.totalBonds[0]>0&&score.totalBonds[0]==score.totalBonds[2]&&score.targetGrains[0]==score.targetGrains[2],"clone opens distinct actual eligible fracture group with matching lattice census");
+    const auto saved=encode(edit.draft);
+    std::istringstream in(saved);const auto reopened=authoredArena(readArena(in));
+    require(reopened.pos.size()==cloned.pos.size()&&reopened.phase==cloned.phase&&reopened.source==cloned.source&&reopened.links.size()==cloned.links.size(),"cloned recipe exact native census reopen");
+    for(size_t i=0;i<cloned.pos.size();++i)require(eq(reopened.pos[i],cloned.pos[i]),"saved native cell exact reopen");
+    require(!edit.duplicateGroup()&&edit.undoCount()==1&&encode(edit.draft)==saved,"no free tag refusal preserves staged data");
+    require(edit.undo()&&encode(edit.draft)==original&&edit.row==2&&edit.redoCount()==1,"undo whole group as transaction");
+    require(edit.redo()&&encode(edit.draft)==saved&&edit.row==6,"redo restores exact independent assembly");
+    require(edit.nudge(0,0,10)&&edit.draft.solids[0].z==-20&&edit.draft.solids[1].z==-20&&edit.draft.solids[4].z==-10&&edit.draft.solids[5].z==-10,"new group's future movement does not affect original");
+    std::cout<<"Workshop independent assembly clone PASS: "<<before.pos.size()<<" -> "<<cloned.pos.size()<<" grains, "<<before.links.size()<<" -> "<<cloned.links.size()<<" bonds, 100 retained loose grains, fresh target 3\n";
+}
+static void workshopBudgetCheck(){
+    std::ifstream f("examples/gritbreak/switchyard.arena");
+    require(bool(f),"Switchyard available for actual start census");
+    ArenaWorkshop w(readArena(f));
+    const auto orig=w.draft;
+    const auto before=w.preview;
+    w.row=2;w.field=5;
+    w.openContractBudget();require(bool(w.contractBudget),"open read-only budget");
+    const auto b=*w.contractBudget;
+    ArcadeScore score;score.reset(before,false,false,false,orig.contract);
+    require(b.custom&&b.protectedIndex==2&&b.bonds==score.totalBonds&&b.movable==score.targetGrains&&b.eligibleBonds==score.total&&b.requiredBonds==score.required,"exact live score reset census");
+    require(b.eligibleGroups==2&&b.eligibleMovable==b.movable[0]+b.movable[1]&&b.requiredGroups==2&&b.requiredMoved==100&&b.seconds==60&&b.looseStock==4200&&b.feasible,"protected group excluded, authored time/groups and counted stock");
+    // Independent native census from actual source/pin and material eligibility.
+    std::array<unsigned,3> movable{},links{};
+    for(size_t i=0;i<before.pos.size();++i)if(before.source[i]>=arcadeTargetFirst&&before.source[i]<arcadeTargetFirst+3&&!(before.phase[i]&kFlagPinned))++movable[before.source[i]-arcadeTargetFirst];
+    for(const auto& l:before.links){const auto tag=before.source[l.a];if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+3&&before.source[l.b]==tag&&before.mat[l.material].linkBreak>0&&!((before.phase[l.a]&kFlagPinned)&&(before.phase[l.b]&kFlagPinned)))++links[tag-arcadeTargetFirst];}
+    require(movable==b.movable&&links==b.bonds,"independent native position and link census");
+    require(b.protectedBondLoss==(links[2]+19)/20&&b.protectedMoveLoss==(movable[2]+9)/10&&b.requiredBonds==((links[0]+links[1])*12+99)/100,"independent exact rounded failure and required thresholds");
+    w.closeContractBudget();
+    require(!w.contractBudget&&w.row==2&&w.field==5&&w.undoCount()==0&&w.redoCount()==0&&w.preview.pos.size()==before.pos.size(),"close preserves exact editor selection/history");
+    std::ostringstream a,z;writeArena(a,orig);writeArena(z,w.draft);require(a.str()==z.str(),"inspection never changes recipe");
+    auto standard=orig.contract;standard.enabled=0;
+    auto s=workshopContractBudget(before,standard);require(!s.custom&&s.protectedIndex==-1&&s.eligibleGroups==3&&s.eligibleBonds==links[0]+links[1]+links[2]&&s.requiredBonds==(s.eligibleBonds*24+99)/100&&s.requiredMoved==100&&s.seconds==90&&s.protectedBondLoss==0,"standard timed optional thresholds ignore inactive custom guard");
+    auto impossible=orig.contract;impossible.groups=3;auto bad=workshopContractBudget(before,impossible);
+    require(!bad.feasible&&bad.requiredGroups==3&&bad.eligibleGroups==2,"warning uses actual available independent groups");
+    auto tooMany=orig.contract;tooMany.displaced=60000;require(!workshopContractBudget(before,tooMany).feasible,"impossible moved upper bound warning");
+    // Explicit contract change, undo and reopen recompute from fresh preview.
+    auto changed=w.draft;changed.contract.percent=20;
+    require(w.replace(changed),"ordinary staged contract edit");
+    w.openContractBudget();require(w.contractBudget->requiredBonds==(b.eligibleBonds*20+99)/100,"changed requirement visible");w.closeContractBudget();
+    require(w.undo(),"ordinary history untouched by inspection");
+    w.openContractBudget();require(w.contractBudget->requiredBonds==b.requiredBonds,"undo visible in reopened inspector");w.closeContractBudget();
+    std::cout<<"Workshop contract census PASS: "<<b.requiredBonds<<"/"<<b.eligibleBonds<<" bonds, "<<b.requiredMoved<<"/"<<b.eligibleMovable<<" movable, protected loss "<<b.protectedBondLoss<<" bonds or "<<b.protectedMoveLoss<<" grains, "<<b.looseStock<<" loose stock\n";
+}
+static void firstShiftCheck(){
+    ContractTour t; ArcadeScore score;
+    require(!firstShiftBrief(t,1,score,true,0).visible(),"legacy remains outside shift");
+    t.begin();
+    const Scene press=pressHall();score.reset(press,false);
+    auto b=firstShiftBrief(t,14,score,true,0);
+    require(b.state==ShiftState::Ready&&b.stage==1&&b.banked==0&&b.press&&b.remaining==arcadeDuration,"first shift paused press brief");
+    require(b.goals[0].required==score.required&&b.goals[1].required==2&&b.goals[2].required==100&&!b.goals[0].met(),"actual press goal numbers");
+    require(!t.accept(14,score,1)&&!firstShiftBrief(t,4,score,false,1).visible(),"no fake stage bank/wrong room");
+    std::vector<ParticleSample> sample;
+    for(size_t i=0;i<press.pos.size();++i){const auto q=press.pos[i];sample.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,press.phase[i]&255u,press.source[i]});}
+    std::vector<uint32_t> bits((press.links.size()+31)/32);
+    auto hit=[&](unsigned group,unsigned limit){
+        const auto tag=arcadeTargetFirst+group;unsigned count=0;
+        for(size_t i=0;i<press.links.size()&&count<limit;++i){
+            const auto& l=press.links[i];
+            if(press.source[l.a]==tag&&press.source[l.b]==tag&&press.mat[l.material].linkBreak>0&&
+               !((press.phase[l.a]&kFlagPinned)&&(press.phase[l.b]&kFlagPinned))){
+                bits[i/32]|=(1u<<(i%32));++count;
+            }
+        }
+        return count;
+    };
+    require(hit(0,1)==1,"actual eligible first beam link");
+    score.observe(press,sample,bits,1);
+    b=firstShiftBrief(t,14,score,false,1);
+    require(b.state==ShiftState::Working&&b.next==ShiftNext::TouchGroups&&b.goals[1].current==1&&!b.goals[1].met()&&b.remaining==89,"actual first target feedback");
+    b=firstShiftBrief(t,14,score,true,1);
+    require(b.state==ShiftState::Paused&&b.next==ShiftNext::Resume,"pause preserves gate identity");
+    require(hit(1,1)==1,"actual second beam link");
+    score.observe(press,sample,bits,2);
+    b=firstShiftBrief(t,14,score,false,2);
+    require(b.next==ShiftNext::Fracture&&b.goals[1].met()&&!b.goals[0].met(),"actual two targets, fracture still incomplete");
+    hit(0,score.totalBonds[0]);hit(1,score.totalBonds[1]);
+    score.observe(press,sample,bits,3);
+    b=firstShiftBrief(t,14,score,false,3);
+    require(b.next==ShiftNext::Displace&&b.goals[0].met()&&!b.goals[2].met()&&!t.accept(14,score,3),"fracture alone cannot bank");
+    unsigned moved=0;
+    for(size_t i=0;i<sample.size()&&moved<100;++i)if(press.source[i]>=arcadeTargetFirst&&press.source[i]<arcadeTargetFirst+arcadeTargetCount&&!(press.phase[i]&kFlagPinned)){
+        sample[i].position.y+=arcadeMovedDistance+.01f;++moved;
+    }
+    require(moved==100,"actual target identity displacement fixture");
+    score.observe(press,sample,bits,4);
+    b=firstShiftBrief(t,14,score,false,4);
+    require(score.result==ArcadeResult::Cleared&&b.state==ShiftState::AwaitBank&&b.next==ShiftNext::Bank&&b.banked==0,"native observer clear, not yet banked");
+    require(t.accept(14,score,4)&&!t.accept(14,score,4),"first stamp committed once");
+    const Scene yard=arcadeYard();score.reset(yard,false);
+    b=firstShiftBrief(t,4,score,true,0);
+    require(b.stage==2&&!b.press&&b.banked==1&&b.seconds[0]==4&&b.goals[0].required==score.required&&b.goals[0].current==0,"fresh yard with press stamp retained");
+    require(b.goals[0].required==42178&&b.goals[1].required==2&&b.goals[2].required==100,"exact authored yard goals");
+    score.result=ArcadeResult::Expired;
+    b=firstShiftBrief(t,4,score,false,90);
+    require(b.state==ShiftState::Retry&&b.next==ShiftNext::Retry&&b.banked==1&&!t.accept(4,score,90),"expiry cannot bank and earlier stamp survives");
+    score.reset(yard,false);
+    score.broken=score.required;score.brokenBonds={score.required/2,score.required/2,0};score.movedGrains={100,0,0};
+    b=firstShiftBrief(t,4,score,false,7);
+    require(b.next==ShiftNext::Observe&&b.state==ShiftState::Working&&!t.accept(4,score,7),"HUD arithmetic cannot award native clear");
+    score.result=ArcadeResult::Cleared;
+    b=firstShiftBrief(t,4,score,false,7);
+    require(b.state==ShiftState::AwaitBank&&b.banked==1,"real cleared-state presentation before final stamp");
+    require(t.accept(4,score,7)&&!t.accept(4,score,7),"final bank once");
+    b=firstShiftBrief(t,4,score,true,7);
+    require(b.state==ShiftState::Complete&&b.next==ShiftNext::NewShift&&b.banked==2&&b.seconds[0]==4&&b.seconds[1]==7,"complete receipt exact accepted times");
+    t.cancel();require(!firstShiftBrief(t,4,score,true,7).visible(),"ordinary sandbox mode unaffected");
+    std::cout<<"First Shift contract presentation PASS: real authored press/yard goals, 20+ state and observer checks; no GPU\n";
+}
+int main(int argc,char** argv) {
+    if(argc==2&&std::string_view(argv[1])=="--first-shift"){firstShiftCheck();return 0;}
+    if(argc==2&&std::string_view(argv[1])=="--contract-budget"){workshopBudgetCheck();return 0;}
+    workshopBudgetCheck();
+    groupCloneCheck();
+    if(argc==2&&std::string_view(argv[1])=="--group-clone")return 0;
     {
         SalvageJob j; ArcadeScore a; a.freeSmash=true;a.siloRecoveryEnabled=true;a.stock=22000;
         a.totalBonds[0]=1000;a.brokenBonds[0]=100;a.siloRecoveryCleared=true;a.siloRecovered=100;
@@ -386,6 +531,100 @@ int main() {
         group.selectRow(1);require(!group.groupMoving(),"selecting stock exits target group movement");
         require(group.movementRows()==std::vector<size_t>{last+1},"stock remains single parcel");
         std::cout<<"Workshop target-group move: native grain positions, identity, atomic refusal, ghost, undo/redo and reopen passed\n";
+    }
+    // Rotating a selected multi-section group is one real lattice rebuild.
+    {
+        auto spec=workshopStarter();
+        spec.contract={1,1,2,50,20,3};
+        spec.solids[0]={0,1,1,65,30,80,-3,4,5,8};
+        spec.solids.push_back({0,2,0,80,47,82,1,5,4,3});
+        const auto last=spec.solids.size();
+        ArenaWorkshop turn(spec);turn.row=1;turn.field=5;
+        const auto before=turn.preview;
+        require(turn.toggleGroupMove()&&turn.movementRows()==std::vector<size_t>{1,last},"group turn selects all matching solids");
+        require(turn.quarterTurn()&&turn.undoCount()==1&&turn.row==1&&turn.field==5,"group turn is one history entry around active pivot");
+        const auto& a=turn.draft.solids[0];const auto& b=turn.draft.solids[last-1];
+        require(a.x==30&&a.y==80&&a.z==-3&&a.nx==8&&a.nz==4&&
+                b.x==26&&b.y==82&&b.z==14&&b.nx==3&&b.nz==5,"pivot and separated member have exact quarter-turned centres and footprint");
+        require(a.support==1&&a.seam==65&&b.support==0&&b.seam==80&&
+                a.material==1&&b.material==2&&turn.draft.contract==spec.contract,
+                "group turn preserves heterogeneous vertical support, material, seam and contract settings");
+        const auto rotated=turn.preview;
+        require(rotated.pos.size()==before.pos.size()&&rotated.source==before.source&&
+                rotated.phase==before.phase&&rotated.links.size()==before.links.size(),
+                "group turn keeps actual source stock, phases and bond count");
+        // Check every rotated lattice cell against the independent 90-degree
+        // point transform; non-group positions remain bit-identical.
+        size_t offset=0;
+        for(size_t n=0;n<spec.solids.size();++n){
+            const auto o=spec.solids[n];
+            const size_t cells=o.nx*o.ny*o.nz;
+            if(o.target==0){
+                for(int y=0;y<o.ny;++y)for(int z=0;z<o.nz;++z)for(int x=0;x<o.nx;++x){
+                    const auto old=before.pos[offset+(y*o.nz+z)*o.nx+x];
+                    const auto q=rotated.pos[offset+(y*o.nx+x)*o.nz+(o.nz-1-z)];
+                    require(std::abs(q.x-(.30f-(old.z+.03f)))<1e-5f&&
+                            std::abs(q.z-(-.03f+(old.x-.30f)))<1e-5f&&q.y==old.y&&q.w==old.w,
+                            "rotated native cell positions follow the exact geometrical turn");
+                }
+            }else for(size_t i=offset;i<offset+cells;++i){
+                const auto p=before.pos[i],q=rotated.pos[i];
+                require(q.x==p.x&&q.y==p.y&&q.z==p.z&&q.w==p.w,"unselected solid is bit-identical");
+            }
+            offset+=cells;
+        }
+        for(size_t i=offset;i<before.pos.size();++i){
+            const auto p=before.pos[i],q=rotated.pos[i];
+            require(q.x==p.x&&q.y==p.y&&q.z==p.z&&q.w==p.w&&before.source[i]==arcadeStockId,
+                    "every original loose-stock grain is unaffected");
+        }
+        std::ostringstream saved;turn.exportTo(saved);
+        std::istringstream reopened(saved.str());
+        require(identicalScene(authoredArena(readArena(reopened)),rotated),"rotated v3 recipe reopens exactly");
+        require(turn.undo()&&identicalScene(turn.preview,before)&&turn.row==1&&turn.field==5&&
+                turn.redo()&&identicalScene(turn.preview,rotated),"exact group turn undo and redo");
+        require(turn.quarterTurn(true)&&identicalScene(turn.preview,before),"inverse group turn restores original native lattice");
+        for(int n=0;n<4;++n)require(turn.quarterTurn(),"complete rotation has four legal steps");
+        require(identicalScene(turn.preview,before),"four quarter turns restore exact native seed");
+        // One independently harmless pivot turn versus collision in another member.
+        auto blocked=spec;blocked.solids.push_back({1,2,0,100,26,82,14,2,3,2});
+        ArenaWorkshop collision(blocked);collision.row=1;
+        const auto blockedBefore=collision.preview;
+        require(collision.quarterTurn()&&collision.undo(),"single-object turn is clear in matched obstruction case");
+        require(collision.toggleGroupMove()&&!collision.quarterTurn()&&collision.status.find("overlapping")!=std::string::npos&&
+                identicalScene(collision.preview,blockedBefore)&&!collision.undoCount()&&collision.redoCount()==1,
+                "another member's collision rejects entire turn and preserves history");
+        auto shoulder=spec;shoulder.solids[last-1].support=3;shoulder.solids[last-1].nz=6;
+        ArenaWorkshop unsupported(shoulder);unsupported.row=1;
+        const auto shoulderBefore=unsupported.preview;
+        require(unsupported.toggleGroupMove()&&!unsupported.quarterTurn()&&
+                unsupported.status.find("Z-shoulder")!=std::string::npos&&
+                identicalScene(unsupported.preview,shoulderBefore)&&!unsupported.undoCount(),
+                "directional Z shoulder cannot be silently reoriented by group turn");
+        // Owner-facing recipe exercises a substantially larger grounded
+        // construction, with both finite stock parcels and a protected core.
+        std::ifstream fixture("examples/gritbreak/switchyard.arena");
+        require(bool(fixture),"Switchyard authored recipe available");
+        ArenaWorkshop switchyard(readArena(fixture));switchyard.row=1;
+        const auto grounded=switchyard.preview;
+        const auto targets=switchyard.draft.contract;
+        require(switchyard.groupMoving()==false&&switchyard.toggleGroupMove()&&
+                switchyard.movementRows()==std::vector<size_t>{1,2},"Switchyard starts with two independent sections in one target tag");
+        for(int n=0;n<4;++n){
+            require(switchyard.quarterTurn(),"Switchyard admits every orientation around the first member");
+            const auto& rebuilt=switchyard.preview;
+            require(rebuilt.pos.size()==grounded.pos.size()&&rebuilt.source==grounded.source&&
+                    rebuilt.links.size()==grounded.links.size()&&switchyard.draft.contract==targets,
+                    "grounded turn preserves native counts and authored challenge");
+            require(std::count(rebuilt.source.begin(),rebuilt.source.end(),arcadeStockId)==4200,
+                    "Switchyard retains both original stock parcels");
+            std::ostringstream save;switchyard.exportTo(save);
+            std::istringstream load(save.str());
+            require(identicalScene(authoredArena(readArena(load)),rebuilt),"each Switchyard orientation saves and reopens exactly");
+        }
+        require(identicalScene(switchyard.preview,grounded),"grounded four-turn sequence restores exact native seed");
+        std::cout<<"Workshop target-group quarter turns: native lattice, inverse, collision/shoulder refusals and v3 reopening passed; Switchyard "
+                 <<grounded.pos.size()<<" grains, "<<grounded.links.size()<<" links, 4200 stock in all four orientations\n";
     }
     // Whole-object transforms are atomic descriptor edits, not live state edits.
     ArenaWorkshop transforms(workshopStarter());
