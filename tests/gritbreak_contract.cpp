@@ -2,6 +2,7 @@
 #include "gritbreak.h"
 #include "gritbreak_workshop.h"
 #include "gritbreak_tour.h"
+#include "gritbreak_salvage.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -15,6 +16,20 @@ static void require(bool ok,const char* why) {
     if (!ok) { std::cerr << why << '\n'; std::exit(1); }
 }
 int main() {
+    {
+        SalvageJob j; ArcadeScore a; a.freeSmash=true;a.siloRecoveryEnabled=true;a.stock=22000;
+        a.totalBonds[0]=1000;a.brokenBonds[0]=100;a.siloRecoveryCleared=true;a.siloRecovered=100;
+        j.begin();j.observe(a,1,.5f,0,0);require(j.result==SalvageResult::Active,"recovered not withdrawn");
+        j.observe(a,2,.6f,.2f,0);require(j.result==SalvageResult::Active,"withdrawn but moving");
+        a.siloRecovered=99;j.observe(a,3,.6f,0,0);require(j.result==SalvageResult::Active,"badge alone insufficient");
+        a.siloRecovered=100;a.brokenBonds[0]=99;j.observe(a,4,.6f,0,0);require(j.result==SalvageResult::Active,"gate threshold enforced");
+        a.brokenBonds[0]=100;j.observe(a,5,.6f,0,0);require(j.result==SalvageResult::Cleared,"actual stock and stopped exit clear");
+        j.observe(a,13,.6f,0,0);require(j.result==SalvageResult::Cleared,"terminal result stable");
+        j.reset();j.observe(a,13,.6f,0,0);require(j.result==SalvageResult::Expired,"late clear refused");
+        j.reset();j.observe(a,1,.6f,0,1);require(j.result==SalvageResult::Invalid,"bad native particles invalidate");
+        j.cancel();require(!j.active,"exit clears job");
+        std::cout<<"Silo salvage 9 checks passed\n";
+    }
     {
         ContractTour t; ArcadeScore s;
         require(!t.accept(14,s,10),"inactive tour refuses");

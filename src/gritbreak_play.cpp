@@ -18,6 +18,7 @@
 #include "gritbreak.h"
 #include "gritbreak_workshop.h"
 #include "gritbreak_tour.h"
+#include "gritbreak_salvage.h"
 
 namespace {
 using namespace gritbreak;
@@ -29,6 +30,7 @@ struct Run {
     Driver driver;
     ArcadeScore arcade;
     ContractTour tour;
+    SalvageJob salvage;
     std::vector<uint32_t> brokenBits;
     std::vector<ParticleSample> sample;
     unsigned ticks=0, seated=0, apronStock=0;
@@ -41,11 +43,11 @@ struct Run {
     Run(){select(false);}
     void select(bool catchhouse,bool withNet=true){selectLevel(catchhouse?2:1,withNet);}
     bool arcadeMode() const{return level==4||level==8||level==9||level==10||level==11||level==12||level==13||level==14||level==15;}
-    bool playing() const{return arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
+    bool playing() const{return salvage.active?salvage.result==SalvageResult::Active:arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
     float driveGain(bool boost) const{return boost?1.f:(level==2?.15f:level==3?.19f:arcadeMode()?profile(rig).precision:.24f);}
     void selectLevel(int which,bool modifier=true){
         if(which==15&&!custom)return;
-        tour.cancel();
+        tour.cancel();salvage.cancel();
         level=which;
         rig=Rig::HeavyRam;
         scene=level==15?authoredArena(*custom):level==14?pressHall():level==13?cantileverHall(!modifier):level==12?scrapBank():level==11?siloSpill(!modifier):level==10?twinBins(!modifier):level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
@@ -68,6 +70,7 @@ struct Run {
         params.gripCount=0;
         reset();
     }
+    void startSalvage(bool held=false){selectLevel(11,!held);rig=Rig::BroadRoller;salvage.begin();reset();}
     void startTour(){
         selectLevel(ContractTour::rooms.front());tour.begin();
         arcade.freeSmash=false;reset();
@@ -81,8 +84,8 @@ struct Run {
         return true;
     }
     void retry(){if(tour.finished())startTour();else reset();}
-    void toggleFree(){tour.cancel();arcade.freeSmash=!arcade.freeSmash;reset();}
-    void selectRig(Rig wanted){if(!tour.finished()&&arcadeMode()&&level!=14&&rig!=wanted){rig=wanted;reset();}}
+    void toggleFree(){tour.cancel();salvage.cancel();arcade.freeSmash=!arcade.freeSmash;reset();}
+    void selectRig(Rig wanted){if(!salvage.active&&!tour.finished()&&arcadeMode()&&level!=14&&rig!=wanted){rig=wanted;reset();}}
     void read(float dt){
         // stageBroken precedes the synchronous snapshot on the same stream,
         // so the bits and positions belong to the same completed solver step.
@@ -90,7 +93,10 @@ struct Run {
         sim.snapshot(sample);
         if(arcadeMode()){
             if(ticks)arcade.observe(scene,sample,brokenBits,driver.elapsed);
-            if(level==11)apronStock=static_cast<unsigned>(std::count_if(sample.begin(),sample.end(),inSiloApron));
+            if(level==11){
+                apronStock=static_cast<unsigned>(std::count_if(sample.begin(),sample.end(),inSiloApron));
+                if(ticks)salvage.observe(arcade,driver.elapsed,driver.position.x,std::hypot(driver.velocity.x,driver.velocity.z),sim.stats().badParticles);
+            }
         }else if(driver.result==Result::Playing)driver.observe(sample,dt,sim.stats().brokenLinks);
         seated=driver.seated;
     }
@@ -106,7 +112,7 @@ struct Run {
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
         if(arcadeMode())arcade.reset(scene,arcade.freeSmash,level==11);
         platen=pressTop;params.gripCount=0;params.ball=false;
-        ticks=0; apronStock=0;stockLoad=0; paused=true; read(0);
+        ticks=0; apronStock=0;stockLoad=0; salvage.reset();paused=true; read(0);
     }
     void advance(float x,float z,bool brake,float lift=0){
         if(paused||!playing())return;
@@ -240,6 +246,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         const bool earned=r.arcade.siloRecoveryCleared;
         quad(-.10f,bayMin.z,bayMax.x,bayMax.z,earned?RGB(32,72,56):RGB(57,52,35),
             earned?RGB(101,230,174):RGB(155,121,62));
+        if(r.salvage.active)quad(salvageExit,bayMin.z,bayMax.x,bayMax.z,RGB(35,64,74),RGB(119,205,232));
     }
     if(!r.driver.tailings)b.line(p(-1.24f,0,0),p(-.16f,0,0),RGB(120,133,136),2);
     // Lift footprint identifies the horizontal position.
@@ -293,7 +300,8 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.text(20,64,r.arcadeMode()?L"Q / E  Lift   Enter  Pause   R  Reset   F  Free / contract   1-3 Legacy   4 Arcade":
         L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1-3 Legacy     4 Arcade     Esc  Exit",RGB(154,183,185),15);
     if(r.arcadeMode())b.text(20,84,r.level==15?L"5/6/7 Rigs / 4 Yard / 1-3 Legacy / C Custom / F free or contract / R restore":r.level==14?L"4 Yard / 1-3 Legacy / F free or contract / P Press Hall / R restore":L"5 Ram / 6 Roller / 7 Striker / 8 Transfer / 9 Tripworks / 0 Twin / B Silo / N Bank / M Tower / P Press",RGB(185,219,215),14);
-    if(!r.tour.active)b.text(20,104,L"G: Two-stage demolition tour",RGB(185,219,215),13);
+    if(r.salvage.active)b.text(20,104,L"SALVAGE: breach / settle 100 grains / stop in blue exit within 12s",RGB(101,230,174),13,FW_BOLD);
+    else if(!r.tour.active)b.text(20,104,L"G: Two-stage demolition tour    K: Silo salvage job",RGB(185,219,215),13);
     else {
         const auto count=r.tour.completed;
         const auto label=r.tour.finished()?L"TOUR COMPLETE  2/2  /  "+decimal(r.tour.totalSeconds())+L" s  /  G new tour":
@@ -316,7 +324,8 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
             ar.freeSmash?L"FREE SMASH / UNRANKED":r.level==15?L"DAMAGE AUTHORED TARGET GROUPS":r.level==14?L"CRUSH BOTH TEST BEAMS":r.level==13?L"DEMOLISH TOWER AND TRAYS":r.level==11?L"DEMOLISH GATE AND APRON":(r.level==8||r.level==9||r.level==10||r.level==11)?L"DEMOLISH CARRIER AND RECEIVERS":L"DEMOLISH THREE WALLS";
         if(r.level==11&&ar.siloRecoveryCleared&&!failed&&!r.paused)
             status=met?L"CONTRACT + SALVAGE CLEARED":ar.freeSmash?L"FREE SMASH / SALVAGE SECURED":L"SALVAGE SECURED / DEMOLISH";
-        b.text(20,y+8,status,met?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
+        if(r.salvage.active)status=r.salvage.result==SalvageResult::Cleared?L"SALVAGE CLEARED":r.salvage.result==SalvageResult::Expired?L"SALVAGE TIME UP":r.salvage.result==SalvageResult::Invalid?L"INVALID SALVAGE / RESET":r.paused?L"SALVAGE READY / PAUSED":L"RECOVER STOCK / WITHDRAW";
+        b.text(20,y+8,status,(met||(r.salvage.active&&r.salvage.result==SalvageResult::Cleared))?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
         const int bx=std::max(w-300,20);
         b.fill(20,y+39,bx-38,7,RGB(48,62,64));
         b.fill(20,y+39,int((bx-38)*std::clamp(float(ar.broken)/std::max(1u,ar.total),0.f,1.f)),7,RGB(224,174,65));
@@ -795,6 +804,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp==VK_TAB)v->top=!v->top;
                 if(wp=='R'){v->run.retry();v->release();}
                 if(wp=='G'){v->run.startTour();v->release();v->top=false;}
+                if(wp=='K'){v->run.startSalvage();v->release();v->top=false;}
                 if(wp=='H'&&v->run.bankTour()){v->release();v->top=false;}
                 if(wp=='1'||wp=='2'||wp=='3'||wp=='4'||wp=='8'||wp=='9'||wp=='0'){v->run.selectLevel(wp=='0'?10:int(wp-'0'));v->release();v->top=false;}
                 if(wp=='C'&&v->run.custom){v->run.selectLevel(15);v->release();v->top=false;}
@@ -1098,6 +1108,28 @@ int twinWitness(){
     out<<"valid "<<ok<<std::endl;return ok?0:26;
 }
 
+int salvageWitness(){
+    Run r;Bitmap b(1120,760);std::ofstream out("salvage-witness.txt");if(!out)return 20;
+    bool ok=true;
+    for(unsigned arm=0;arm<3;++arm){
+        r.startSalvage(arm==2);r.paused=false;
+        for(unsigned t=0;t<780&&r.playing();++t){
+            const bool hit=t>=90&&t<146, retreat=arm!=1&&t>=149&&t<205;
+            r.advance(hit?-1.f:retreat?1.f:0.f,0,!(hit||retreat),t<17?1.f:0.f);
+        }
+        out<<"arm "<<arm<<" result "<<int(r.salvage.result)<<" ticks "<<r.ticks<<" gate "<<r.arcade.brokenBonds[0]
+           <<" recovered "<<r.arcade.siloRecovered<<" stock "<<r.arcade.stock<<" x "<<r.driver.position.x
+           <<" speed "<<std::hypot(r.driver.velocity.x,r.driver.velocity.z)<<" bad "<<r.sim.stats().badParticles<<std::endl;
+        ok &= r.arcade.stock==22000&&!r.sim.stats().badParticles;
+        ok &= arm==0?r.salvage.result==SalvageResult::Cleared:r.salvage.result==SalvageResult::Expired;
+        if(arm==1)ok &= r.arcade.brokenBonds[0]>1000&&r.driver.position.x<salvageExit;
+        if(arm==2)ok &= r.arcade.brokenBonds[0]==0;
+        render(b,r,false,false);ok &= b.save("salvage-arm"+std::to_string(arm)+".bmp");
+        r.retry();ok &= r.salvage.active&&r.salvage.result==SalvageResult::Active&&r.paused&&r.ticks==0;
+    }
+    r.selectLevel(4);ok &= !r.salvage.active;
+    out<<"valid "<<ok<<std::endl;return ok?0:326;
+}
 int siloWitness(){
     Run r;Bitmap b(1120,760);std::ofstream out("silo-witness.txt");if(!out)return 20;
     bool ok=true; std::array<unsigned,3> exitGate{},spillPeak{},firstGate{},firstBulk{};
@@ -1454,6 +1486,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--workshop-drag-witness")return workshopDragWitness();
     if(std::wstring(args)==L"--press-witness")return pressWitness();
     if(std::wstring(args)==L"--tour-witness")return tourWitness();
+    if(std::wstring(args)==L"--salvage-witness")return salvageWitness();
     if(std::wstring(args)==L"--bank-witness")return bankWitness();
     if(std::wstring(args)==L"--cantilever-witness")return cantileverWitness();if(std::wstring(args)==L"--silo-witness")return siloWitness();
     if(std::wstring(args)==L"--twinbins-witness")return twinWitness();

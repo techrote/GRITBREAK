@@ -82,3 +82,7 @@ The Workshop discovers ordinary `workshop-1.arena` through `workshop-999.arena` 
 ### Two-stage demolition tour (G)
 
 G begins an optional session-local timed tour: crush Press Hall's two beams, then demolish Arcade Yard with the driving roster. H banks a physically cleared contract and explicitly stages the next room paused; H cannot advance an active, expired, invalid or free-smash contract. R retries the current room while retaining the already banked stage, or starts a fresh tour after completion. F or direct room selection exits the tour; G explicitly starts over. The tour reports two banked stages and total simulated clear duration; it never lowers native score requirements, replaces independent arenas, saves a fake record, or changes Workshop copies.
+
+
+### Silo salvage job
+Press K for a timed material-handling challenge using the Broad Roller in Silo Spill. Breach the gate, allow at least 100 original grains to settle in the apron, then brake in the marked blue zone before 12 simulated seconds. See the build guide for the physical witness. B still opens ordinary Silo Spill; G still starts the demolition tour.
