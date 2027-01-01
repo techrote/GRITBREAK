@@ -946,3 +946,21 @@ Scene gritbreak::authoredArena(const ArenaSpec& a){
     b.finishLinks();
     return std::move(b.s);
 }
+
+// GPL-3.0-only. Isolation Works uses the ordinary authoring builder;
+// no scoreboard-only geometry, scripted fractures, or invisible protection.
+Scene gritbreak::isolationWorks(){
+    ArenaSpec a;
+    a.seed=137;
+    a.solids={
+        {0,1,1,45,-24,26,-40,5,26,21},
+        {1,1,1,50,85,29,40,5,29,21},
+        {2,2,1,100,39,27,0,11,27,13},
+        {-1,3,2,100,14,4,-64,38,4,2},
+        {-1,3,2,100,24,4,64,38,4,2}};
+    a.stock={{1800,68,0,-56,133,-23},{1600,-13,0,25,50,54}};
+    Scene scene=authoredArena(a);
+    scene.matName[2]="Protected service core";
+    scene.mat[2].color[0]=.18f; scene.mat[2].color[1]=.68f; scene.mat[2].color[2]=.56f;
+    return scene;
+}

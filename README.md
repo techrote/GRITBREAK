@@ -86,3 +86,8 @@ G begins an optional session-local timed tour: crush Press Hall's two beams, the
 
 ### Silo salvage job
 Press K for a timed material-handling challenge using the Broad Roller in Silo Spill. Breach the gate, allow at least 100 original grains to settle in the apron, then brake in the marked blue zone before 12 simulated seconds. See the build guide for the physical witness. B still opens ordinary Silo Spill; G still starts the demolition tour.
+
+
+### Isolation Works (experimental precision-demolition room)
+
+Press **I** in the standalone game. Break both masonry flanks independently while keeping the green service core standing: at least 10% of each flank's eligible native bonds and 50 original movable grains in each flank displaced over 8 cm. The contract expires at 45 simulated seconds. Fracturing 5% or displacing 10% of the core's movable grains loses the job, even if both flanks are destroyed in the same observation. The core is physical and breakable, not an invisible shield. Take a wide approach around it and use the narrower striker or controlled ram for precision; the broad roller offers a different risk/reward profile. **F** resets to unranked practice, **R** restores the selected mode, and **5/6/7** switch rig. See the build guide for verification limits.

@@ -69,7 +69,12 @@ inline constexpr unsigned arcadeChainUnit=50;
 inline constexpr unsigned siloRecoveryGoal=100;
 inline constexpr float siloRecoveryDwell=.5f, siloRecoverySpeed=.15f, siloRecoveryMaxGap=.20f;
 inline constexpr unsigned chainThreshold(unsigned bonds){return bonds/10u+(bonds%10u!=0);}
-enum class ArcadeResult { Active, Cleared, Expired, Invalid };
+enum class ArcadeResult { Active, Cleared, Expired, Invalid, Collateral };
+// Isolation Works: independently demolish both flanks without sacrificing the core.
+inline constexpr unsigned isolationMovedEach=50;
+inline constexpr float isolationDuration=45.f;
+inline constexpr unsigned isolationDamageLimit(unsigned bonds){return bonds/20u+(bonds%20u!=0);}
+inline constexpr unsigned isolationMoveLimit(unsigned grains){return grains/10u+(grains%10u!=0);}
 struct ArcadeScore {
     std::array<unsigned,arcadeTargetCount> totalBonds{}, brokenBonds{}, targetGrains{}, movedGrains{};
     unsigned total=0, broken=0, moving=0, stock=0, required=0;
@@ -77,13 +82,13 @@ struct ArcadeScore {
     // the same events but cannot earn destruction contract bonus points.
     unsigned chainGroups=0, chainLength=0, bestChain=0, chainBonus=0;
     float lastChainTime=0.f,lastObservation=0.f;
-    bool freeSmash=false;
+    bool freeSmash=false, isolation=false;
     bool siloRecoveryEnabled=false, siloRecoveryCleared=false;
     unsigned siloRecovered=0, siloBestRecovered=0;
     // Per original particle identity: time of first contiguous qualifying sample (-1 = absent).
     std::vector<float> siloRecoverySince;
     ArcadeResult result=ArcadeResult::Active;
-    void reset(const Scene&,bool free,bool siloRecovery=false);
+    void reset(const Scene&,bool free,bool siloRecovery=false,bool isolationMode=false);
     // The native bit vector is indexed exactly as Scene::links (not spatial order).
     // One link/identity is counted at most once, regardless of repeated observations.
     void observe(const Scene&,std::span<const ParticleSample>,std::span<const uint32_t>,float elapsed);
@@ -95,6 +100,7 @@ Scene siloSpill(bool heldGate=false);
 Scene scrapBank();
 Scene cantileverHall(bool heldTower=false);
 Scene pressHall();
+Scene isolationWorks();
 // A versioned, integer-centimetre authoring format builds ordinary native
 // Scene data, never a render-only proxy. Parsing rejects unsafe inputs.
 struct ArenaSolid {

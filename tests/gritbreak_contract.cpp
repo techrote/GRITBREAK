@@ -48,6 +48,63 @@ int main() {
         t.cancel();require(!t.active&&t.completed==0&&t.totalSeconds()==0,"exit clears only tour receipt");
         std::cout<<"Optional two-stage contract tour state passed\n";
     }
+    {
+        const Scene arena=isolationWorks(), repeat=isolationWorks();
+        ArcadeScore score;score.reset(arena,false,false,true);
+        require(arena.pos.size()==repeat.pos.size()&&arena.links.size()==repeat.links.size()&&arena.source==repeat.source,
+                "isolation deterministic native topology");
+        std::vector<ParticleSample> seed;
+        std::array<std::vector<size_t>,3> links;
+        for(size_t i=0;i<arena.pos.size();++i){
+            const auto q=arena.pos[i]; const auto r=repeat.pos[i];
+            require(q.x==r.x&&q.y==r.y&&q.z==r.z,"exact isolation seed");
+            require(q.x-q.w>=bayMin.x-.002f&&q.x+q.w<=bayMax.x+.002f&&q.z-q.w>=bayMin.z-.002f&&q.z+q.w<=bayMax.z+.002f&&q.y-q.w>=-.002f&&q.y+q.w<=bayMax.y+.002f,"isolation native grains inside bay");
+            seed.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,arena.phase[i]&255u,arena.source[i]});
+        }
+        for(size_t i=0;i<arena.links.size();++i){
+            const auto l=arena.links[i];const auto tag=arena.source[l.a];
+            if(tag<arcadeTargetFirst||tag>=arcadeTargetFirst+3)continue;
+            require(tag==arena.source[l.b],"independent isolation groups");
+            if(arena.mat[l.material].linkBreak>0&&!((arena.phase[l.a]&kFlagPinned)&&(arena.phase[l.b]&kFlagPinned)))
+                links[tag-arcadeTargetFirst].push_back(i);
+        }
+        for(size_t g=0;g<3;++g)require(links[g].size()==score.totalBonds[g]&&score.targetGrains[g]>1000,"substantial breakable targets/core");
+        auto sample=seed;
+        std::vector<uint32_t> broken((arena.links.size()+31)/32);
+        auto hit=[&](unsigned group,unsigned n){
+            for(unsigned i=0;i<n;++i){auto l=links[group][i];broken[l/32]|=1u<<(l%32);}
+        };
+        auto move=[&](unsigned group,unsigned n){
+            for(auto& g:sample)if(n&&g.source==arcadeTargetFirst+group&&!(arena.phase[g.id-1]&kFlagPinned)){
+                g.position.x=seed[g.id-1].position.x-.09f;--n;
+            }
+            require(n==0,"sufficient movable identities");
+        };
+        auto reset=[&](bool free=false){
+            score.reset(arena,free,false,true);sample=seed;std::fill(broken.begin(),broken.end(),0u);
+        };
+        auto observe=[&](float t){score.observe(arena,sample,broken,t);};
+        observe(0);require(score.result==ArcadeResult::Active&&score.stock==3400,"isolation idle/no fictitious score and stock conserved");
+        hit(0,score.totalBonds[0]);move(0,100);observe(1);
+        require(score.result==ArcadeResult::Active,"over-demolishing one flank cannot substitute for other");
+        hit(1,chainThreshold(score.totalBonds[1]));observe(2);
+        require(score.result==ArcadeResult::Active,"second flank must actually displace");
+        move(1,50);observe(3);require(score.result==ArcadeResult::Cleared&&score.brokenBonds[2]==0,"two independently demolished flanks clear");
+        reset();hit(0,chainThreshold(score.totalBonds[0]));hit(1,chainThreshold(score.totalBonds[1]));move(0,50);move(1,50);
+        hit(2,isolationDamageLimit(score.totalBonds[2]));observe(1);
+        require(score.result==ArcadeResult::Collateral&&!(score.chainGroups&4),"collateral beats simultaneous apparent success");
+        reset();move(2,isolationMoveLimit(score.targetGrains[2]));observe(1);
+        require(score.result==ArcadeResult::Collateral&&score.brokenBonds[2]==0,"intact core displacement is still failure");
+        reset();hit(2,isolationDamageLimit(score.totalBonds[2])-1);move(2,isolationMoveLimit(score.targetGrains[2])-1);observe(1);
+        require(score.result==ArcadeResult::Active,"strictly below both collateral thresholds remains active");
+        observe(isolationDuration);require(score.result==ArcadeResult::Expired,"45 second deadline");
+        reset(true);hit(2,score.totalBonds[2]);move(2,1000);observe(90);
+        require(score.result==ArcadeResult::Active&&score.chainBonus==0&&!(score.chainGroups&4),"practice is unranked and can destroy core");
+        reset();sample[0].id=sample[1].id;observe(1);
+        require(score.result==ArcadeResult::Invalid,"invalid identity cannot award score");
+        reset();require(score.result==ArcadeResult::Active&&score.broken==0&&score.chainBonus==0,"retry clears collateral state");
+        std::cout<<"Isolation Works: "<<arena.pos.size()<<" native grains, "<<arena.links.size()<<" native links; host selective-demolition contracts passed\n";
+    }
     std::ifstream fixture("examples/gritbreak/relay-yard.arena");
     require(bool(fixture),"editable fixture missing");
     const auto author=readArena(fixture);
