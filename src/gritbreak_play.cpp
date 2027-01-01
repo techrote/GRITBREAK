@@ -344,16 +344,19 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a){
     auto ws=[](const std::string& str){return std::wstring(str.begin(),str.end());};
     b.text(18,78,L"Object "+std::to_wstring(a.row+1)+L" / "+std::to_wstring(a.rows()),ink,18,FW_BOLD);
     b.text(18,104,a.row==0?L"World seed":a.isSolid()?L"Solid / target "+std::to_wstring(a.draft.solids[a.row-1].target):L"Finite loose stock",gold);
+    const int fieldStart=132,fieldStep=std::clamp((h-181-fieldStart)/10,14,27);
+    const int fieldFont=fieldStep<22?12:16;
     for(size_t f=0;f<a.fields();++f){
-        const int y=140+27*int(f);
-        if(f==a.field)b.fill(12,y-1,333,25,RGB(47,67,67));
-        b.text(18,y,ws(a.fieldName(f)),f==a.field?gold:ink);
-        b.text(255,y,std::to_wstring(a.value(f)),f==a.field?gold:ink);
+        const int y=fieldStart+fieldStep*int(f);
+        if(f==a.field)b.fill(12,y-1,333,fieldStep-2,RGB(47,67,67));
+        b.text(18,y,ws(a.fieldName(f)),f==a.field?gold:ink,fieldFont);
+        b.text(255,y,std::to_wstring(a.value(f)),f==a.field?gold:ink,fieldFont);
     }
-    b.text(18,h-151,L"Up/Down object   Left/Right field",muted);
-    b.text(18,h-128,L"+/- edit (Shift: x5)   I solid / O stock",muted);
-    b.text(18,h-105,L"Delete object   S save copy   L reopen copy",muted);
-    b.text(18,h-82,L"Enter apply (paused)   Esc discard",gold);
+    b.text(18,h-174,L"W/X depth   A/D side   Q/E height",muted,14);
+    b.text(18,h-151,L"Up/Down object   Left/Right field",muted,14);
+    b.text(18,h-128,L"+/- edit / Shift x5   I/O insert / F clone",muted,14);
+    b.text(18,h-105,L"Delete object   S save copy   L reopen copy",muted,14);
+    b.text(18,h-82,L"Enter apply (paused)   Esc discard",gold,14);
     b.text(18,h-49,ws(a.status),ink,14);
     // Colour by actual source identity; selected authored bounds are overlaid.
     auto colour=[](uint32_t source){
@@ -414,6 +417,13 @@ struct Window {
         const int delta=(GetKeyState(VK_SHIFT)&0x8000)?5:1;
         if(k==VK_ADD||k==VK_OEM_PLUS)a.change(delta);
         if(k==VK_SUBTRACT||k==VK_OEM_MINUS)a.change(-delta);
+        if(k=='W')a.nudge(0,0,-delta);
+        if(k=='X')a.nudge(0,0,delta);
+        if(k=='A')a.nudge(-delta,0,0);
+        if(k=='D')a.nudge(delta,0,0);
+        if(k=='Q')a.nudge(0,-delta,0);
+        if(k=='E')a.nudge(0,delta,0);
+        if(k=='F')a.duplicate();
         if(k==VK_DELETE)a.remove();
         if(k=='Z')a.undo();
         if(k=='Y')a.redo();
@@ -472,6 +482,26 @@ int workshopWitness(){
     const auto starter=v.workshop->preview;
     v.workshopKey('Z');v.workshopKey('Y');
     if(!same(starter,v.workshop->preview)||v.workshop->undoCount()||v.workshop->redoCount())return 51;
+    v.workshopKey('D');v.workshopKey('F'); // seed row refuses object commands
+    if(!same(starter,v.workshop->preview)||v.workshop->undoCount())return 62;
+    v.workshopKey(VK_DOWN);v.workshopKey('D');const auto moved=v.workshop->preview;
+    if(same(starter,moved)||moved.pos.size()!=starter.pos.size())return 63;
+    v.workshopKey('F');const auto duplicate=v.workshop->preview;
+    if(duplicate.pos.size()!=starter.pos.size()+5*20*28||v.workshop->row!=v.workshop->draft.solids.size())return 64;
+    Bitmap b(1120,760);renderWorkshop(b,*v.workshop);if(!b.save("workshop-clone.bmp"))return 65;
+    v.workshopKey('Z');if(!same(v.workshop->preview,moved))return 66;
+    v.workshopKey('Z');if(!same(v.workshop->preview,starter))return 67;
+    v.workshopKey('Y');v.workshopKey('Y');if(!same(v.workshop->preview,duplicate))return 68;
+    v.workshopKey(VK_ESCAPE);
+    if(v.workshop||!same(v.run.scene,original))return 69;
+    v.openWorkshop();
+    for(size_t i=0;i<=v.workshop->draft.solids.size();++i)v.workshopKey(VK_DOWN);
+    const auto o=v.workshop->draft.stock.front();v.workshopKey('X');
+    const auto n=v.workshop->draft.stock.front();
+    if(n.z<=o.z||n.z-o.z!=n.hiZ-o.hiZ||n.count!=o.count||
+       v.workshop->preview.pos.size()!=starter.pos.size()||same(v.workshop->preview,starter))return 70;
+    v.workshopKey('Z');if(!same(v.workshop->preview,starter))return 71;
+    v.workshopKey(VK_ESCAPE);v.openWorkshop();
     v.workshopKey(VK_DOWN);v.workshopKey(VK_RIGHT);v.workshopKey(VK_RIGHT);v.workshopKey(VK_RIGHT);
     v.workshopKey(VK_ADD);const auto seam=v.workshop->preview;
     if(same(starter,seam)||seam.pos.size()!=starter.pos.size())return 52;
@@ -482,7 +512,7 @@ int workshopWitness(){
     v.workshopKey(VK_ADD);const auto larger=v.workshop->preview;v.workshopKey('L');
     if(!same(v.workshop->preview,saved))return 43;
     v.workshopKey('Z');if(!same(v.workshop->preview,larger))return 49;
-    Bitmap b(1120,760);renderWorkshop(b,*v.workshop);if(!b.save("workshop-undo.bmp"))return 54;
+    renderWorkshop(b,*v.workshop);if(!b.save("workshop-undo.bmp"))return 54;
     v.workshopKey('Y');if(!same(v.workshop->preview,saved))return 50;
     renderWorkshop(b,*v.workshop);if(!b.save("workshop-stage.bmp"))return 44;
     v.workshopKey('Z');v.workshopKey('Z'); // undo reopen and extra stock increment
@@ -501,7 +531,7 @@ int workshopWitness(){
     v.run.reset();if(!same(v.run.scene,saved)||!v.run.paused||v.run.ticks)return 47;
     render(b,v.run,false,false);if(!b.save("workshop-applied.bmp"))return 48;
     std::ofstream receipt("workshop-witness.txt");
-    receipt<<"empty history, bond-only seam, saved import undo/redo, invalid edit, divergent redo refusal, discard, native apply/reset: exact scene matched; staged grains "<<expected<<" native links "<<v.run.scene.links.size()<<std::endl;
+    receipt<<"native staged nudge/clone, exact history, discarded transforms, bond-only seam, saved import undo/redo, invalid edit, divergent redo refusal, discard, native apply/reset: exact scene matched; staged grains "<<expected<<" native links "<<v.run.scene.links.size()<<std::endl;
     return receipt?0:61;
 }
 LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
