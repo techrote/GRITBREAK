@@ -19,6 +19,7 @@
 #include "gritbreak_workshop.h"
 #include "gritbreak_tour.h"
 #include "gritbreak_salvage.h"
+#include "gritbreak_domino.h"
 #include "gritbreak_replay.h"
 
 namespace {
@@ -32,6 +33,7 @@ struct Run {
     ArcadeScore arcade;
     ContractTour tour;
     SalvageJob salvage;
+    DominoJob domino;
     AuthoredReplay replay;
     std::vector<uint32_t> brokenBits;
     std::vector<ParticleSample> sample;
@@ -45,11 +47,11 @@ struct Run {
     Run(){select(false);}
     void select(bool catchhouse,bool withNet=true){selectLevel(catchhouse?2:1,withNet);}
     bool arcadeMode() const{return level==4||level==8||level==9||level==10||level==11||level==12||level==13||level==14||level==15||level==16;}
-    bool playing() const{return salvage.active?salvage.result==SalvageResult::Active:arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
+    bool playing() const{return domino.active?domino.result==DominoResult::Active:salvage.active?salvage.result==SalvageResult::Active:arcadeMode()?arcade.result==ArcadeResult::Active:driver.result==Result::Playing;}
     float driveGain(bool boost) const{return boost?1.f:(level==2?.15f:level==3?.19f:arcadeMode()?profile(rig).precision:.24f);}
     void selectLevel(int which,bool modifier=true){
         if(which==15&&!custom)return;
-        tour.cancel();salvage.cancel();
+        tour.cancel();salvage.cancel();domino.cancel();
         level=which;
         if(level==15)replay.select(*custom);
         rig=Rig::HeavyRam;
@@ -73,6 +75,7 @@ struct Run {
         params.gripCount=0;
         reset();
     }
+    void startDomino(bool held=false){selectLevel(13,!held);domino.begin();reset();}
     void startSalvage(bool held=false){selectLevel(11,!held);rig=Rig::BroadRoller;salvage.begin();reset();}
     void startTour(){
         selectLevel(ContractTour::rooms.front());tour.begin();
@@ -87,8 +90,8 @@ struct Run {
         return true;
     }
     void retry(){if(tour.finished())startTour();else reset();}
-    void toggleFree(){tour.cancel();salvage.cancel();arcade.freeSmash=!arcade.freeSmash;reset();}
-    void selectRig(Rig wanted){if(!salvage.active&&!tour.finished()&&arcadeMode()&&level!=14&&rig!=wanted){rig=wanted;reset();}}
+    void toggleFree(){tour.cancel();salvage.cancel();domino.cancel();arcade.freeSmash=!arcade.freeSmash;reset();}
+    void selectRig(Rig wanted){if(!domino.active&&!salvage.active&&!tour.finished()&&arcadeMode()&&level!=14&&rig!=wanted){rig=wanted;reset();}}
     void read(float dt){
         // stageBroken precedes the synchronous snapshot on the same stream,
         // so the bits and positions belong to the same completed solver step.
@@ -99,6 +102,7 @@ struct Run {
                 if((level==16||arcade.contract.enabled)&&sim.stats().badParticles)arcade.result=ArcadeResult::Invalid;
                 else arcade.observe(scene,sample,brokenBits,driver.elapsed);
                 if(level==15)replay.finish(rig,arcade,ticks);
+                if(level==13&&domino.active)domino.observe(scene,arcade,sample,driver,ticks,sim.stats().badParticles);
             }
             if(level==11){
                 apronStock=static_cast<unsigned>(std::count_if(sample.begin(),sample.end(),inSiloApron));
@@ -120,7 +124,7 @@ struct Run {
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
         if(arcadeMode())arcade.reset(scene,arcade.freeSmash,level==11,level==16,level==15?custom->contract:ArenaContract{});
         platen=pressTop;params.gripCount=0;params.ball=false;
-        ticks=0; apronStock=0;stockLoad=0; salvage.reset();paused=true; read(0);
+        ticks=0; apronStock=0;stockLoad=0; salvage.reset();domino.reset();paused=true; read(0);
     }
     void advance(float x,float z,bool brake,float lift=0){
         if(paused||!playing())return;
@@ -131,6 +135,7 @@ struct Run {
             params.grips[0]=scene.grips[0];params.grips[0].center.y=platen;
             driver.elapsed+=frameDt;
         }else driver.step(params,x,z,brake,frameDt,scene.substeps,lift,stockLoad);
+        if(domino.active)domino.drive(driver.position,driver.velocity,driver.elapsed);
         sim.step(params,scene.substeps);
         ++ticks;
         // Match the established witness's 10 Hz receiver observation. Render reads faster separately.
@@ -312,6 +317,12 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
             earned?RGB(101,230,174):RGB(155,121,62));
         if(r.salvage.active)quad(salvageExit,bayMin.z,bayMax.x,bayMax.z,RGB(35,64,74),RGB(119,205,232));
     }
+    if(r.domino.active){
+        // The strike/retreat zones are advisory scoring boundaries only.
+        quad(bayMin.x,bayMin.z,dominoPark,bayMax.z,RGB(26,63,65),RGB(104,197,201));
+        quad(dominoPark,bayMin.z,dominoLine,bayMax.z,RGB(67,54,32),RGB(199,166,82));
+        b.line(p(dominoLine,0,bayMin.z),p(dominoLine,0,bayMax.z),RGB(250,166,80),3);
+    }
     if(!r.driver.tailings)b.line(p(-1.24f,0,0),p(-.16f,0,0),RGB(120,133,136),2);
     // Lift footprint identifies the horizontal position.
     const auto footprint=p(r.driver.position.x,0,r.driver.position.z);
@@ -370,7 +381,8 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1-3 Legacy     4 Arcade     Esc  Exit",RGB(154,183,185),15);
     if(r.arcadeMode())b.text(20,84,r.level==15?L"5/6/7 Rigs / 4 Yard / 1-3 Legacy / C Custom / F free or contract / R restore":r.level==14?L"4 Yard / 1-3 Legacy / F free or contract / P Press Hall / R restore":L"5 Ram / 6 Roller / 7 Striker / 8 Transfer / 9 Tripworks / 0 Twin / B Silo / N Bank / M Tower / P Press",RGB(185,219,215),14);
     if(r.salvage.active)b.text(20,104,L"SALVAGE: breach / settle 100 grains / stop in blue exit within 12s",RGB(101,230,174),13,FW_BOLD);
-    else if(!r.tour.active)b.text(20,104,L"G: Demolition tour    K: Silo salvage    I: Isolation Works",RGB(185,219,215),13);
+    else if(r.domino.active)b.text(20,104,L"DOMINO JOB: strike tower from west, retreat to teal bay, watch BOTH trays break",RGB(101,230,174),13,FW_BOLD);
+    else if(!r.tour.active)b.text(20,104,L"G: Demolition tour    J: Domino job    K: Silo salvage    I: Isolation Works",RGB(185,219,215),13);
     else {
         const auto count=r.tour.completed;
         const auto label=r.tour.finished()?L"TOUR COMPLETE  2/2  /  "+decimal(r.tour.totalSeconds())+L" s  /  G new tour":
@@ -386,6 +398,25 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     int y=h-100;
     b.fill(0,y,w,100,RGB(20,27,32));b.line({0,y},{w,y},RGB(62,82,88));
     if(shift.visible()){renderShiftOutcome(b,shift,r,y);return;}
+    if(r.domino.active){
+        const auto& d=r.domino;const auto& e=d.evidence;
+        const bool done=d.result==DominoResult::Cleared,failed=d.result!=DominoResult::Active&&!done;
+        const wchar_t* status=done?L"DOMINO JOB COMPLETE":d.result==DominoResult::Intervened?L"STRIKE LINE / TRAY CONTACT - RETRY":
+           d.result==DominoResult::WrongOrder?L"WRONG COLLAPSE ORDER - RETRY":d.result==DominoResult::Expired?L"TIME UP - RETRY":
+           d.result==DominoResult::Invalid?L"INVALID NATIVE STOCK - RETRY":r.paused?L"READY - ENTER TO BEGIN":
+           !e.first[0]?L"STRIKE THE GOLD TOWER BASE":!e.first[2]||e.peakFallen<dominoFallenGoal?L"RETREAT - LET PHYSICS BREAK THE TRAYS":L"PARK IN TEAL BAY / SPACE BRAKE";
+        b.text(20,y+8,status,done?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
+        const wchar_t* names[]={L"TOWER",L"UPPER TRAY",L"LOWER TRAY"};
+        const int width=std::max(100,(w-36)/3);
+        for(unsigned i=0;i<3;++i){
+            const int x=20+int(i)*width;
+            b.text(x,y+35,std::wstring(names[i])+L" "+std::to_wstring(d.broken[i])+L"/101",e.first[i]?RGB(101,230,174):RGB(205,221,221),14,FW_BOLD);
+            b.fill(x,y+54,width-15,5,RGB(53,65,67));b.fill(x,y+54,int((width-15)*std::min(1.f,d.broken[i]/101.f)),5,e.first[i]?RGB(101,230,174):RGB(240,194,99));
+        }
+        b.text(20,y+72,L"Fallen tower grains "+std::to_wstring(e.peakFallen)+L"/500   |   "+decimal(r.driver.elapsed)+L"/15s   |   "+
+            (done?L"R run again":L"D/Right + Shift strike, A/Left retreat, Space brake; never cross orange line"),RGB(185,219,215),13);
+        return;
+    }
     if(r.arcadeMode()){
         const auto& ar=r.arcade;
         const auto state=ar.result;
@@ -982,6 +1013,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp=='R'){v->run.retry();v->release();}
                 if(wp=='G'){v->run.startTour();v->release();v->top=false;}
                 if(wp=='I'){v->run.selectLevel(16);v->release();v->top=false;}
+                if(wp=='J'){v->run.startDomino();v->release();v->top=false;}
                 if(wp=='K'){v->run.startSalvage();v->release();v->top=false;}
                 if(wp=='H'&&v->run.bankTour()){v->release();v->top=false;}
                 if(wp=='1'||wp=='2'||wp=='3'||wp=='4'||wp=='8'||wp=='9'||wp=='0'){v->run.selectLevel(wp=='0'?10:int(wp-'0'));v->release();v->top=false;}
@@ -1489,6 +1521,25 @@ int cantileverWitness(){
     out<<"valid "<<ok<<std::endl;return ok?0:27;
 }
 
+// Live qualification of only the new domino objective, when the shared CUDA lease permits.
+int dominoWitness(){
+    Run r;std::ofstream out("domino-witness.txt");if(!out)return 20;bool ok=true;
+    for(unsigned arm=0;arm<3;++arm){
+        r.startDomino(arm==2);r.paused=false;
+        for(unsigned t=0;t<270&&r.playing();++t){
+            const bool drive=arm&&t>=60&&t<155;
+            const bool forward=drive&&t<112&&r.driver.position.x<-.52f;
+            const bool reverse=drive&&t>=130;
+            r.advance(forward?1.f:reverse?-1.f:0,0,!(forward||reverse));
+        }
+        const auto& e=r.domino.evidence;
+        out<<"arm "<<arm<<" result "<<int(r.domino.result)<<" first "<<e.first[0]<<","<<e.first[1]<<","<<e.first[2]<<" fallen "<<e.peakFallen<<" maxX "<<e.maxX<<" clearance "<<e.clearance<<" final "<<e.x<<" speed "<<e.speed<<" stock "<<e.stock<<" bad "<<e.bad<<std::endl;
+        ok &= arm==1?r.domino.result==DominoResult::Cleared:r.domino.result==DominoResult::Active;
+        ok &= e.stock==5000&&!e.bad&&e.maxX<=dominoLine&&e.clearance>0;
+        r.retry();ok &= r.domino.active&&r.domino.result==DominoResult::Active&&!r.domino.evidence.first[0]&&r.paused&&r.ticks==0;
+    }
+    r.selectLevel(4);ok &= !r.domino.active;out<<"valid "<<ok<<std::endl;return ok?0:27;
+}
 int pressWitness(){
     Run r;Bitmap b(1120,760);std::ofstream out("press-witness.txt");if(!out)return 20;
     bool ok=true;std::array<unsigned,4> a{},c{},moved{},first{},high{};
@@ -1743,6 +1794,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--tour-witness")return tourWitness();
     if(std::wstring(args)==L"--salvage-witness")return salvageWitness();
     if(std::wstring(args)==L"--bank-witness")return bankWitness();
+    if(std::wstring(args)==L"--domino-witness")return dominoWitness();
     if(std::wstring(args)==L"--cantilever-witness")return cantileverWitness();if(std::wstring(args)==L"--silo-witness")return siloWitness();
     if(std::wstring(args)==L"--twinbins-witness")return twinWitness();
     if(std::wstring(args)==L"--transfer-witness")return transferWitness();

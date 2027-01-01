@@ -1,0 +1,4 @@
+arm 0 grains 27396 links 175368 breaks 0,0,0 fallen 22 first 0,0,0 clearance 0.72507 moving 13742 x -0.92 stock 5000 bad 0 wall_ms 3.47255
+arm 1 grains 27396 links 175368 breaks 7536,2517,2118 fallen 6358 first 78,114,132 clearance 0.203283 moving 16997 x -0.919992 stock 5000 bad 0 wall_ms 5.52491
+arm 2 grains 27396 links 175368 breaks 0,0,0 fallen 0 first 0,0,0 clearance 0.203283 moving 206 x -0.919992 stock 5000 bad 0 wall_ms 2.53861
+valid 1
