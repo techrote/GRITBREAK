@@ -329,6 +329,64 @@ int main() {
     require(history.undoCount()==ArenaWorkshop::historyLimit,"bounded history no unlimited snapshots");
     for(size_t n=0;n<ArenaWorkshop::historyLimit;n++)require(history.undo(),"retained history reverses");
     require(!history.undo()&&history.redoCount()==ArenaWorkshop::historyLimit,"oldest evicted entry cannot be undone");
+    // Group movement in the Workshop operates on all solids with the selected
+    // source group, and neither stock nor fixed or other target groups.
+    {
+        auto scene=workshopStarter();
+        scene.solids.push_back({0,1,0,65,-3,82,-20,4,5,4});
+        ArenaWorkshop group(scene);
+        const auto before=group.preview;
+        const auto last=scene.solids.size();
+        require(!group.toggleGroupMove()&&!group.groupMoving(),"group mode refuses seed row");
+        group.row=last;group.field=5;
+        require(group.toggleGroupMove()&&group.groupMoving()&&group.movementRows()==std::vector<size_t>{1,last},
+            "target-group selection includes separate authored section");
+        require(group.nudge(5,0,0)&&group.undoCount()==1&&group.draft.solids[0].x==scene.solids[0].x+5&&
+            group.draft.solids[last-1].x==scene.solids[last-1].x+5,"group nudge moves both sections atomically");
+        const auto changed=group.preview;
+        const size_t firstCount=scene.solids[0].nx*scene.solids[0].ny*scene.solids[0].nz;
+        const size_t upperCount=scene.solids.back().nx*scene.solids.back().ny*scene.solids.back().nz;
+        const size_t upper=before.pos.size()-3400-upperCount;
+        require(changed.pos.size()==before.pos.size()&&changed.links.size()==before.links.size()&&
+            changed.phase==before.phase&&changed.source==before.source,"group movement preserves finite identities, stock and link counts");
+        for(size_t i=0;i<before.pos.size();++i){
+            const auto a=before.pos[i],b=changed.pos[i];
+            const bool selected=i<firstCount||(i>=upper&&i<upper+upperCount);
+            require(std::abs(b.x-a.x-(selected?.05f:0.f))<1e-5f&&b.y==a.y&&b.z==a.z&&b.w==a.w,
+                "both selected sections move and every nonselected grain stays put");
+        }
+        require(group.undo()&&identicalScene(group.preview,before)&&group.redoCount()==1,
+            "one undo restores whole group scene and keeps redo");
+        // Upper selected object alone would be valid at x=-53,y=82. The lower
+        // group member would enter the reserved starting lane. Refuse all.
+        ArenaWorkshop lone(scene);lone.row=last;
+        require(lone.nudge(-50,0,0),"negative control: upper section alone permits move");
+        require(!group.nudge(-50,0,0)&&identicalScene(group.preview,before)&&!group.undoCount()&&group.redoCount()==1,
+            "invalid move of one member rejects entire group without consuming redo");
+        require(group.redo()&&identicalScene(group.preview,changed),"redo restores grouped placement exactly");
+        require(group.nudge(0,0,0)&&group.undoCount()==1,"no-op group move does not allocate history");
+        require(group.undo(),"return to original group positions");
+        require(group.beginDrag(true,-.03f,.82f)&&group.movementRows()==std::vector<size_t>{1,last}&&
+            group.dragTo(true,-.01f,.84f),"front drag moves entire target group");
+        const auto ghost0=group.dragBounds(1),ghost1=group.dragBounds(last);
+        require(std::abs(ghost0.x0-(group.bounds(1).x0+.02f))<.0001f&&
+            std::abs(ghost1.y0-(group.bounds(last).y0+.02f))<.0001f&&
+            identicalScene(group.preview,before)&&!group.undoCount()&&group.redoCount()==1,"all ghosts move, but native preview/history do not until release");
+        require(group.finishDrag(true,-.01f,.84f)&&group.undoCount()==1&&!group.redoCount()&&
+            group.draft.solids[0].x==scene.solids[0].x+2&&group.draft.solids[0].y==scene.solids[0].y+2&&
+            group.draft.solids[last-1].x==scene.solids[last-1].x+2&&group.draft.solids[last-1].y==scene.solids[last-1].y+2,
+            "pointer release makes one native group placement");
+        std::ostringstream savedGroup;group.exportTo(savedGroup);
+        std::istringstream reopened(savedGroup.str());
+        require(identicalScene(authoredArena(readArena(reopened)),group.preview),"group translation save/reopen exact native geometry");
+        require(group.undo()&&identicalScene(group.preview,before)&&group.redoCount()==1,"undo returns complete scene after group drag");
+        group.row=4;require(!group.toggleGroupMove()&&!group.groupMoving()&&group.movementRows()==std::vector<size_t>{4},
+            "fixed rails cannot activate target grouping");
+        group.row=last;require(group.toggleGroupMove(),"reactivate target group");
+        group.selectRow(1);require(!group.groupMoving(),"selecting stock exits target group movement");
+        require(group.movementRows()==std::vector<size_t>{last+1},"stock remains single parcel");
+        std::cout<<"Workshop target-group move: native grain positions, identity, atomic refusal, ghost, undo/redo and reopen passed\n";
+    }
     // Whole-object transforms are atomic descriptor edits, not live state edits.
     ArenaWorkshop transforms(workshopStarter());
     transforms.row=1;transforms.field=4;

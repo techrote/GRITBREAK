@@ -448,6 +448,9 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
     b.text(18,44,L"Click to cycle / drag to arrange",muted);
     b.text(18,61,shelf.empty()?L"PgUp/PgDn copies; L load":shelf,muted,12);
     b.text(left,38,L"Z undo "+std::to_wstring(a.undoCount())+L"   Y redo "+std::to_wstring(a.redoCount()),gold,14);
+    const auto moving=a.movementRows();
+    if(a.groupMoving())b.text(left+212,38,L"G GROUP: "+std::to_wstring(moving.size())+L" solids",RGB(119,235,231),14,FW_BOLD);
+    else b.text(left+212,38,L"G: target group move",muted,14);
     auto ws=[](const std::string& str){return std::wstring(str.begin(),str.end());};
     b.text(18,78,L"Object "+std::to_wstring(a.row+1)+L" / "+std::to_wstring(a.rows()),ink,18,FW_BOLD);
     b.text(18,104,a.row==0?L"Seed / contract settings":a.isSolid()?L"Solid / target "+std::to_wstring(a.draft.solids[a.row-1].target):L"Finite loose stock",gold);
@@ -459,7 +462,7 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
         b.text(18,y,ws(a.fieldName(f)),f==a.field?gold:ink,fieldFont);
         b.text(255,y,std::to_wstring(a.value(f)),f==a.field?gold:ink,fieldFont);
     }
-    b.text(18,h-174,L"W/X depth   A/D side   Q/E height",muted,14);
+    b.text(18,h-174,L"W/X A/D Q/E move   G group",muted,14);
     b.text(18,h-151,L"Up/Down object   Left/Right field",muted,14);
     b.text(18,h-128,L"+/- edit / Shift x5   I/O insert / F clone",muted,14);
     b.text(18,h-105,L"R rotate   Del remove   S save   L load",muted,14);
@@ -496,8 +499,9 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
             b.line(p2,p3,colour,thickness);b.line(p3,p0,colour,thickness);
             if(saved)RestoreDC(b.dc,saved);
         };
-        if(a.row)outline(a.bounds(a.row),gold,2);
-        if(a.drag&&(a.drag->dx||a.drag->dy||a.drag->dz))outline(a.dragBounds(),RGB(119,235,231),3);
+        for(const auto r:moving)outline(a.bounds(r),r==a.row?gold:RGB(119,235,231),2);
+        if(a.drag&&(a.drag->dx||a.drag->dy||a.drag->dz))
+            for(const auto r:moving)outline(a.dragBounds(r),RGB(119,235,231),3);
     }
     b.text(left,14,std::to_wstring(a.preview.pos.size())+L" grains / "+std::to_wstring(a.preview.links.size())+L" links",ink,17,FW_BOLD);
 }
@@ -541,6 +545,7 @@ struct Window {
         if(k=='Q')a.nudge(0,-delta,0);
         if(k=='E')a.nudge(0,delta,0);
         if(k=='F')a.duplicate();
+        if(k=='G')a.toggleGroupMove();
         if(k=='R')a.quarterTurn();
         if(k==VK_DELETE)a.remove();
         if(k=='Z')a.undo();
@@ -781,6 +786,55 @@ int workshopDragWitness(){
            <<initial<<" grains / "<<v.run.scene.links.size()<<" links, "
            <<count<<" original stock preserved six CUDA steps, bad identities 0\n";
     return receipt?0:216;
+}
+// Actual workshop keys and pointer mapping, staged multi-section translation
+// and the ordinary apply/reset path. No foreground or authored score edits.
+int workshopGroupWitness(){
+    Window v;v.run.selectLevel(4);v.openWorkshop();
+    auto& a=*v.workshop;
+    auto spec=workshopStarter();spec.solids.push_back({0,1,0,65,-3,82,-20,4,5,4});
+    if(!a.replace(spec))return 341;
+    const auto initial=a.preview;
+    const auto last=spec.solids.size(), history=a.undoCount();
+    const WorkshopLayout layout(1120,760);
+    const auto p=layout.point(1,-.03f,.82f),q=layout.point(1,-.01f,.84f);
+    if(!layout.click(a,p.x,p.y)||a.row!=last)return 342;
+    v.workshopKey('G');
+    if(!a.groupMoving()||a.movementRows()!=std::vector<size_t>{1,last})return 343;
+    const auto before=a.draft;
+    v.workshopKey('D');
+    if(a.draft.solids[0].x!=before.solids[0].x+1||a.draft.solids[last-1].x!=before.solids[last-1].x+1||
+       a.undoCount()!=history+1||a.preview.source!=initial.source)return 344;
+    v.workshopKey('Z');
+    if(a.draft.solids[0].x!=before.solids[0].x||a.redoCount()!=1)return 345;
+    if(a.nudge(-50,0,0)||a.redoCount()!=1||a.draft.solids[last-1].x!=before.solids[last-1].x)return 346;
+    if(!layout.press(a,p.x,p.y)||!layout.move(a,q.x,q.y)||a.movementRows().size()!=2||a.undoCount()!=history)return 347;
+    const auto offset=*a.drag;
+    if(offset.dx<1||offset.dx>3||offset.dy<1||offset.dy>3)return 348;
+    Bitmap b(1120,760);renderWorkshop(b,a);if(!b.save("workshop-group-preview.bmp"))return 349;
+    if(!layout.release(a,q.x,q.y)||a.undoCount()!=history+1||a.redoCount()||
+       a.draft.solids[0].x!=before.solids[0].x+offset.dx||a.draft.solids[last-1].x!=before.solids[last-1].x+offset.dx||
+       a.draft.solids[0].y!=before.solids[0].y+offset.dy||a.draft.solids[last-1].y!=before.solids[last-1].y+offset.dy)return 350;
+    const auto expected=a.preview.pos.size(),links=a.preview.links.size();
+    if(a.preview.source!=initial.source||a.preview.phase!=initial.phase)return 351;
+    v.workshopKey(VK_RETURN);
+    if(v.workshop||v.run.level!=15||!v.run.paused||v.run.scene.pos.size()!=expected||v.run.scene.links.size()!=links)return 352;
+    v.run.paused=false;for(int i=0;i<6;++i)v.run.advance(0,0,true);
+    auto stockCount=[&](){
+        unsigned stock=0;std::vector<bool> seen(expected+1,false);
+        for(const auto& g:v.run.sample){
+            if(!g.id||g.id>expected||seen[g.id]||v.run.scene.source[g.id-1]!=g.source||
+               !std::isfinite(g.position.x)||!std::isfinite(g.position.y)||!std::isfinite(g.position.z))return 0u;
+            seen[g.id]=true;stock+=g.source==arcadeStockId;
+        }
+        return stock;
+    };
+    if(v.run.ticks!=6||stockCount()!=3400||v.run.arcade.stock!=3400||v.run.sample.size()!=expected||v.run.sim.stats().badParticles!=0)return 353;
+    v.run.reset();if(v.run.ticks||!v.run.paused||stockCount()!=3400)return 354;
+    std::ofstream out("workshop-group-witness.txt");
+    out<<"Target group moved 2 sections (dx "<<offset.dx<<" cm, dy "<<offset.dy<<" cm), atomic negative, undo, native apply and reset; "
+       <<expected<<" grains / "<<links<<" links; 3400 stock, zero bad particles\n";
+    return out?0:355;
 }
 LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(wnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
@@ -1594,6 +1648,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--workshop-shelf-witness")return workshopShelfWitness();
     if(std::wstring(args)==L"--workshop-pick-witness")return workshopPickWitness();
     if(std::wstring(args)==L"--workshop-drag-witness")return workshopDragWitness();
+    if(std::wstring(args)==L"--workshop-group-witness")return workshopGroupWitness();
     if(std::wstring(args)==L"--press-witness")return pressWitness();
     if(std::wstring(args)==L"--tour-witness")return tourWitness();
     if(std::wstring(args)==L"--salvage-witness")return salvageWitness();
