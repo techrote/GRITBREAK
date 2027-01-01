@@ -1,6 +1,7 @@
 // GPL-3.0-only. CPU checks for authored geometry and game rules, not GPU physics.
 #include "gritbreak.h"
 #include "gritbreak_workshop.h"
+#include "gritbreak_tour.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -14,6 +15,24 @@ static void require(bool ok,const char* why) {
     if (!ok) { std::cerr << why << '\n'; std::exit(1); }
 }
 int main() {
+    {
+        ContractTour t; ArcadeScore s;
+        require(!t.accept(14,s,10),"inactive tour refuses");
+        t.begin();require(t.room()==14&&t.completed==0,"tour starts Press");
+        require(!t.accept(14,s,10),"active contract cannot bank");
+        s.result=ArcadeResult::Cleared;s.freeSmash=true;
+        require(!t.accept(14,s,10),"free-smash cannot bank");
+        s.freeSmash=false;
+        require(!t.accept(4,s,10)&&!t.accept(14,s,0)&&!t.accept(14,s,std::numeric_limits<float>::infinity()),"wrong room or invalid time refuses");
+        require(t.accept(14,s,1.5f)&&t.room()==4&&t.completed==1,"first stage accepted once");
+        require(!t.accept(14,s,1.5f)&&t.totalSeconds()==1.5f,"repeat cannot inflate");
+        s.result=ArcadeResult::Expired;require(!t.accept(4,s,90),"expired contract cannot bank");
+        s.result=ArcadeResult::Invalid;require(!t.accept(4,s,2),"invalid contract cannot bank");
+        s.result=ArcadeResult::Cleared;require(t.accept(4,s,12.5f)&&t.finished()&&t.totalSeconds()==14.f,"second stage commits exact total");
+        require(!t.accept(4,s,12.5f)&&t.totalSeconds()==14.f,"completed tour cannot duplicate");
+        t.cancel();require(!t.active&&t.completed==0&&t.totalSeconds()==0,"exit clears only tour receipt");
+        std::cout<<"Optional two-stage contract tour state passed\n";
+    }
     std::ifstream fixture("examples/gritbreak/relay-yard.arena");
     require(bool(fixture),"editable fixture missing");
     const auto author=readArena(fixture);

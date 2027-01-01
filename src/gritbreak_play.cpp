@@ -17,6 +17,7 @@
 #include <vector>
 #include "gritbreak.h"
 #include "gritbreak_workshop.h"
+#include "gritbreak_tour.h"
 
 namespace {
 using namespace gritbreak;
@@ -27,6 +28,7 @@ struct Run {
     SimParams params;
     Driver driver;
     ArcadeScore arcade;
+    ContractTour tour;
     std::vector<uint32_t> brokenBits;
     std::vector<ParticleSample> sample;
     unsigned ticks=0, seated=0, apronStock=0;
@@ -43,6 +45,7 @@ struct Run {
     float driveGain(bool boost) const{return boost?1.f:(level==2?.15f:level==3?.19f:arcadeMode()?profile(rig).precision:.24f);}
     void selectLevel(int which,bool modifier=true){
         if(which==15&&!custom)return;
+        tour.cancel();
         level=which;
         rig=Rig::HeavyRam;
         scene=level==15?authoredArena(*custom):level==14?pressHall():level==13?cantileverHall(!modifier):level==12?scrapBank():level==11?siloSpill(!modifier):level==10?twinBins(!modifier):level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
@@ -65,7 +68,21 @@ struct Run {
         params.gripCount=0;
         reset();
     }
-    void selectRig(Rig wanted){if(arcadeMode()&&level!=14&&rig!=wanted){rig=wanted;reset();}}
+    void startTour(){
+        selectLevel(ContractTour::rooms.front());tour.begin();
+        arcade.freeSmash=false;reset();
+    }
+    bool bankTour(){
+        if(!tour.accept(level,arcade,driver.elapsed))return false;
+        if(!tour.finished()){
+            const auto committed=tour;selectLevel(tour.room());
+            tour=committed;arcade.freeSmash=false;reset();
+        }else paused=true;
+        return true;
+    }
+    void retry(){if(tour.finished())startTour();else reset();}
+    void toggleFree(){tour.cancel();arcade.freeSmash=!arcade.freeSmash;reset();}
+    void selectRig(Rig wanted){if(!tour.finished()&&arcadeMode()&&level!=14&&rig!=wanted){rig=wanted;reset();}}
     void read(float dt){
         // stageBroken precedes the synchronous snapshot on the same stream,
         // so the bits and positions belong to the same completed solver step.
@@ -276,6 +293,14 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
     b.text(20,64,r.arcadeMode()?L"Q / E  Lift   Enter  Pause   R  Reset   F  Free / contract   1-3 Legacy   4 Arcade":
         L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1-3 Legacy     4 Arcade     Esc  Exit",RGB(154,183,185),15);
     if(r.arcadeMode())b.text(20,84,r.level==15?L"5/6/7 Rigs / 4 Yard / 1-3 Legacy / C Custom / F free or contract / R restore":r.level==14?L"4 Yard / 1-3 Legacy / F free or contract / P Press Hall / R restore":L"5 Ram / 6 Roller / 7 Striker / 8 Transfer / 9 Tripworks / 0 Twin / B Silo / N Bank / M Tower / P Press",RGB(185,219,215),14);
+    if(!r.tour.active)b.text(20,104,L"G: Two-stage demolition tour",RGB(185,219,215),13);
+    else {
+        const auto count=r.tour.completed;
+        const auto label=r.tour.finished()?L"TOUR COMPLETE  2/2  /  "+decimal(r.tour.totalSeconds())+L" s  /  G new tour":
+            L"TOUR "+std::to_wstring(count+1)+L"/2  /  "+std::to_wstring(count)+L" banked  /  "+
+            (r.arcade.result==ArcadeResult::Cleared?L"H bank & continue":L"R retry stage");
+        b.text(20,104,label,RGB(101,230,174),14,FW_BOLD);
+    }
     if(r.level==9&&w>=990)b.text(w-515,84,L"Tripworks: lift Striker 53 cm",RGB(185,219,215),13);
     if(r.level==12&&w>=990)b.text(w-280,84,L"Sweep or bypass bank",RGB(185,219,215),13);
     if(r.level==11&&w>=990)b.text(w-320,84,L"Roller: raise slightly, drive left; withdraw",RGB(185,219,215),13);
@@ -768,14 +793,16 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!(lp&(1LL<<30))){
                 if(wp==VK_RETURN)v->run.paused=!v->run.paused;
                 if(wp==VK_TAB)v->top=!v->top;
-                if(wp=='R'){v->run.reset();v->release();}
+                if(wp=='R'){v->run.retry();v->release();}
+                if(wp=='G'){v->run.startTour();v->release();v->top=false;}
+                if(wp=='H'&&v->run.bankTour()){v->release();v->top=false;}
                 if(wp=='1'||wp=='2'||wp=='3'||wp=='4'||wp=='8'||wp=='9'||wp=='0'){v->run.selectLevel(wp=='0'?10:int(wp-'0'));v->release();v->top=false;}
                 if(wp=='C'&&v->run.custom){v->run.selectLevel(15);v->release();v->top=false;}
                 if(wp=='P'){v->run.selectLevel(14);v->release();v->top=false;}
                 if(wp=='M'){v->run.selectLevel(13);v->release();v->top=false;}if(wp=='N'){v->run.selectLevel(12);v->release();v->top=false;}
                 if(wp=='B'){v->run.selectLevel(11);v->release();v->top=false;}
                 if(wp>='5'&&wp<='7'&&v->run.arcadeMode()){v->run.selectRig(static_cast<Rig>(wp-'5'));v->release();}
-                if(wp=='F'&&v->run.arcadeMode()){v->run.arcade.freeSmash=!v->run.arcade.freeSmash;v->run.reset();v->release();}
+                if(wp=='F'&&v->run.arcadeMode()){v->run.toggleFree();v->release();}
                 if(wp==VK_ESCAPE)DestroyWindow(wnd);
             }return 0;
         case WM_KEYUP:v->key(wp,false);return 0;
@@ -842,6 +869,48 @@ int arcadeWitness(){
     r.selectLevel(4);ok &= r.paused&&r.ticks==0&&!r.arcade.freeSmash&&r.arcade.broken==0;
     out<<"qualified "<<ok<<std::endl;
     return ok?0:24;
+}
+// Same native contract observer and ordinary machine actions as playable mode.
+int tourWitness(){
+    Window v;Run& r=v.run;Bitmap b(1120,760);
+    std::ofstream out("tour-witness.txt");if(!out)return 320;
+    auto assertStep=[&](bool ok,const char* msg){out<<(ok?"PASS ":"FAIL ")<<msg<<std::endl;return ok;};
+    bool ok=true;
+    r.startTour();
+    ok &= assertStep(r.tour.room()==14&&r.level==14&&r.paused&&!r.arcade.freeSmash&&!r.bankTour(),"Press staged; cannot bank before work");
+    r.paused=false;
+    for(unsigned t=0;t<54&&r.playing();++t)r.advance(0,0,false,t>=30?-1.f:0.f);
+    ok &= assertStep(r.arcade.result==ArcadeResult::Active&&!r.bankTour()&&r.tour.completed==0,"short stroke cannot advance");
+    r.retry();
+    ok &= assertStep(r.platen==pressTop&&r.paused&&r.ticks==0&&r.tour.room()==14,"R resets only current stage");
+    r.paused=false;
+    for(unsigned t=0;t<210&&r.playing();++t)r.advance(0,0,false,t>=30&&t<125?-1.f:0.f);
+    out<<"Press native breaks "<<r.arcade.broken<<" required "<<r.arcade.required<<" stock "<<r.arcade.stock<<" ticks "<<r.ticks<<" bad "<<r.sim.stats().badParticles<<std::endl;
+    ok &= assertStep(r.arcade.result==ArcadeResult::Cleared&&r.arcade.stock==2400&&!r.sim.stats().badParticles,"actual Press contract cleared");
+    render(b,r,false,false);ok &= b.save("tour-press-clear.bmp");
+    if(!r.bankTour()){out<<"FAIL bank press"<<std::endl;return 321;}
+    const float saved=r.tour.seconds[0];
+    ok &= assertStep(r.level==4&&r.tour.completed==1&&saved>0&&r.paused&&!r.arcade.freeSmash&&r.ticks==0&&r.arcade.broken==0&&!r.bankTour(),"H advances once to fresh Yard");
+    r.retry(); ok &= assertStep(r.tour.completed==1&&r.tour.seconds[0]==saved&&r.ticks==0,"retry Yard retains accepted Press");
+    render(b,r,false,false);ok &= b.save("tour-yard-start.bmp");
+    r.paused=false;
+    for(unsigned t=0;t<900&&r.playing();++t){
+        const bool moving=t>=90;
+        const float x=!moving?0.f:t<300?1.f:t<480?-1.f:t<690?1.f:-1.f;
+        const float z=t>=300&&t<330?.48f:t>=480&&t<510?-.48f:0.f;
+        const float lift=t>=290&&t<365?1.f:t>=680&&t<740?-1.f:0.f;
+        r.advance(x,z,!moving,lift);
+    }
+    out<<"Yard native breaks "<<r.arcade.broken<<" required "<<r.arcade.required<<" stock "<<r.arcade.stock<<" ticks "<<r.ticks<<" bad "<<r.sim.stats().badParticles<<std::endl;
+    ok &= assertStep(r.arcade.result==ArcadeResult::Cleared&&r.arcade.stock==7500&&!r.sim.stats().badParticles,"actual Yard contract cleared");
+    ok &= assertStep(r.bankTour()&&r.tour.finished()&&r.tour.completed==2&&r.tour.seconds[0]==saved&&r.tour.totalSeconds()>saved&&!r.bankTour(),"two banked once; aggregate simulated duration");
+    render(b,r,false,false);ok &= b.save("tour-complete.bmp");
+    r.selectRig(Rig::BroadRoller);ok &= assertStep(r.tour.finished()&&r.arcade.result==ArcadeResult::Cleared&&r.rig==Rig::HeavyRam,"completed receipt immutable until explicit retry or exit");
+    r.retry();ok &= assertStep(r.level==14&&r.tour.completed==0&&!r.tour.finished(),"retry complete starts fresh tour");
+    r.toggleFree();ok &= assertStep(!r.tour.active&&r.arcade.freeSmash&&!r.bankTour(),"F exits tour to free-smash");
+    r.startTour();r.selectLevel(1);
+    ok &= assertStep(!r.tour.active&&!r.arcadeMode()&&r.driver.cargoCount==925&&r.paused,"ordinary Legacy selection cancels tour");
+    out<<"qualified "<<ok<<std::endl;return ok?0:322;
 }
 int arenaWitness(const std::filesystem::path& path){
     std::ofstream out("arena-witness.txt");
@@ -1384,6 +1453,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--workshop-pick-witness")return workshopPickWitness();
     if(std::wstring(args)==L"--workshop-drag-witness")return workshopDragWitness();
     if(std::wstring(args)==L"--press-witness")return pressWitness();
+    if(std::wstring(args)==L"--tour-witness")return tourWitness();
     if(std::wstring(args)==L"--bank-witness")return bankWitness();
     if(std::wstring(args)==L"--cantilever-witness")return cantileverWitness();if(std::wstring(args)==L"--silo-witness")return siloWitness();
     if(std::wstring(args)==L"--twinbins-witness")return twinWitness();

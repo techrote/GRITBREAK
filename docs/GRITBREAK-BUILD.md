@@ -153,3 +153,7 @@ Drag selected authored bounds in either projection. The cyan outline is a provis
 ### Persistent Workshop copy shelf
 
 The Workshop discovers ordinary `workshop-1.arena` through `workshop-999.arena` files in its working directory. PgUp/PgDn select an older/newer numbered copy; L stages the selected copy; S saves a new numbered copy without overwriting any older one. The selected filename appears above the inspector. A malformed file fails transactionally and does not destroy undo/redo or affect the current run. Enter still explicitly applies the validated native scene.
+
+### Optional two-stage demolition tour
+
+Press G to start Press Hall -> Arcade Yard; Enter begins each room, normal controls drive the real machine. H banks only the native timed-contract clear, advances once, and stages a fresh paused next room. R retries the current stage retaining any banked prior stage; after completion R/G starts over. F exits to ordinary free-smash; selecting another room exits; discarded Workshop edits do not affect the tour. Progress is intentionally session-local. Run `gritbreak-play.exe --tour-witness` in an isolated directory for targeted native progression, short-stroke refusal, exact per-stage native clear, retry, duplicate refusal and Legacy return evidence.
