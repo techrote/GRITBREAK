@@ -16,7 +16,49 @@ using namespace gritbreak;
 static void require(bool ok,const char* why) {
     if (!ok) { std::cerr << why << '\n'; std::exit(1); }
 }
-int main() {
+static void groupCloneCheck() {
+    ArenaSpec a;a.seed=73;a.contract={1,1,2,50,20,0};
+    a.solids={{0,1,1,65,10,6,-20,4,6,4},{0,2,0,80,10,19,-20,4,4,4},
+              {1,1,1,80,90,10,25,5,10,5},{-1,3,2,100,20,2,-64,12,2,2}};
+    a.stock={{100,-30,0,-25,-10,-5}};
+    ArenaWorkshop edit(a);edit.row=2;
+    const auto before=edit.preview;
+    auto encode=[](const ArenaSpec& s){std::ostringstream out;writeArena(out,s);return out.str();};
+    const auto original=encode(a);
+    require(!edit.duplicateGroup()&&edit.undoCount()==0&&encode(edit.draft)==original,"group clone requires explicit G scope");
+    require(edit.toggleGroupMove()&&edit.duplicateGroup(),"complete assembly cloned into vacant tag");
+    require(edit.draft.solids.size()==a.solids.size()+2&&edit.undoCount()==1&&edit.redoCount()==0,"one atomic history entry for two clones");
+    require(edit.row==a.solids.size()+2&&edit.movementRows()==std::vector<size_t>{5,6}&&edit.groupMoving(),"selected copied member and independent group scope");
+    const auto& c=edit.draft.solids[4];const auto& d=edit.draft.solids[5];
+    require(c.target==2&&d.target==2&&c.x==20&&d.x==20&&c.z==-20&&d.z==-20,"nearest legal grid offset independent tag; 5cm and diagonal overlaps excluded");
+    require(c.y==a.solids[0].y&&d.y==a.solids[1].y&&c.material==1&&d.material==2&&c.support==1&&d.support==0&&c.seam==65&&d.seam==80&&c.nx==4&&c.ny==6&&c.nz==4&&d.nx==4&&d.ny==4&&d.nz==4,"full heterogeneous assembly descriptors retained");
+    require(edit.draft.contract==a.contract&&edit.draft.stock.size()==1&&edit.draft.stock.front().count==100,"contract and finite stock unchanged");
+    const auto cloned=edit.preview;
+    constexpr size_t cells=4*6*4+4*4*4;
+    require(cloned.pos.size()==before.pos.size()+cells,"actual native cells added only for cloned assembly");
+    const size_t originalSolids=before.pos.size()-100;
+    auto eq=[](auto v,auto w){return v.x==w.x&&v.y==w.y&&v.z==w.z&&v.w==w.w;};
+    for(size_t i=0;i<originalSolids;++i)require(eq(before.pos[i],cloned.pos[i])&&before.phase[i]==cloned.phase[i]&&before.source[i]==cloned.source[i],"old solid exact native coordinates and identities");
+    for(size_t i=0;i<cells;++i){
+        const auto v=before.pos[i],w=cloned.pos[originalSolids+i];
+        require(std::abs(w.x-v.x-.10f)<1e-6f&&w.y==v.y&&w.z==v.z&&w.w==v.w&&(before.phase[i]&0xffffu)==(cloned.phase[originalSolids+i]&0xffffu)&&cloned.source[originalSolids+i]==arcadeTargetFirst+2,"actual new cell positions, phases, fresh source ID");
+    }
+    for(size_t i=0;i<100;++i){const auto q=cloned.pos[originalSolids+cells+i];require(cloned.source[originalSolids+cells+i]==arcadeStockId&&q.x>=-.30f&&q.x<=-.10f&&q.z>=-.25f&&q.z<=-.05f,"finite original stock parcel remains in authored bounds");}
+    ArcadeScore score;score.reset(cloned,false,false,false,edit.draft.contract);
+    require(score.totalBonds[0]>0&&score.totalBonds[0]==score.totalBonds[2]&&score.targetGrains[0]==score.targetGrains[2],"clone opens distinct actual eligible fracture group with matching lattice census");
+    const auto saved=encode(edit.draft);
+    std::istringstream in(saved);const auto reopened=authoredArena(readArena(in));
+    require(reopened.pos.size()==cloned.pos.size()&&reopened.phase==cloned.phase&&reopened.source==cloned.source&&reopened.links.size()==cloned.links.size(),"cloned recipe exact native census reopen");
+    for(size_t i=0;i<cloned.pos.size();++i)require(eq(reopened.pos[i],cloned.pos[i]),"saved native cell exact reopen");
+    require(!edit.duplicateGroup()&&edit.undoCount()==1&&encode(edit.draft)==saved,"no free tag refusal preserves staged data");
+    require(edit.undo()&&encode(edit.draft)==original&&edit.row==2&&edit.redoCount()==1,"undo whole group as transaction");
+    require(edit.redo()&&encode(edit.draft)==saved&&edit.row==6,"redo restores exact independent assembly");
+    require(edit.nudge(0,0,10)&&edit.draft.solids[0].z==-20&&edit.draft.solids[1].z==-20&&edit.draft.solids[4].z==-10&&edit.draft.solids[5].z==-10,"new group's future movement does not affect original");
+    std::cout<<"Workshop independent assembly clone PASS: "<<before.pos.size()<<" -> "<<cloned.pos.size()<<" grains, "<<before.links.size()<<" -> "<<cloned.links.size()<<" bonds, 100 retained loose grains, fresh target 3\n";
+}
+int main(int argc,char** argv) {
+    groupCloneCheck();
+    if(argc==2&&std::string_view(argv[1])=="--group-clone")return 0;
     {
         SalvageJob j; ArcadeScore a; a.freeSmash=true;a.siloRecoveryEnabled=true;a.stock=22000;
         a.totalBonds[0]=1000;a.brokenBonds[0]=100;a.siloRecoveryCleared=true;a.siloRecovered=100;

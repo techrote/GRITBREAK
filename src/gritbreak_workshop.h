@@ -271,6 +271,50 @@ struct ArenaWorkshop {
         if(ok&&group&&(dx||dy||dz))status="Moved complete target group";
         return ok;
     }
+    // A copied multi-solid assembly gets a genuinely independent target tag.
+    // Existing tags, protected group, stock parcels and contract settings stay intact.
+    // Validate the entire new group at one offset; never copy members piecemeal.
+    bool duplicateGroup(){
+        if(!groupMoving()){status="Enable G on a breakable target group first";return false;}
+        unsigned occupied=0;
+        for(const auto& o:draft.solids)if(o.target>=0)occupied|=1u<<unsigned(o.target);
+        int fresh=-1;for(int g=0;g<int(arcadeTargetCount);++g)if(!(occupied&(1u<<g))){fresh=g;break;}
+        if(fresh<0){status="No unused target group (three supported)";return false;}
+        const auto scope=movementRows();
+        size_t count=0, selectedOffset=0;
+        for(size_t n=0;n<scope.size();++n){
+            const auto& o=draft.solids[scope[n]-1];
+            count+=size_t(o.nx)*o.ny*o.nz;
+            if(scope[n]==row)selectedOffset=n;
+        }
+        if(draft.solids.size()+draft.stock.size()+scope.size()>64||preview.pos.size()+count>60000){
+            status="Group clone exceeds authoring budget";return false;
+        }
+        struct Offset {int x,z;};
+        std::vector<Offset> offsets;
+        for(int x=-290;x<=290;x+=5)for(int z=-135;z<=135;z+=5)
+            if(x||z)offsets.push_back({x,z});
+        std::sort(offsets.begin(),offsets.end(),[](const Offset& a,const Offset& b){
+            const int aa=a.x*a.x+a.z*a.z,bb=b.x*b.x+b.z*b.z;
+            if(aa!=bb)return aa<bb;
+            if(a.x!=b.x)return a.x>b.x;
+            return a.z>b.z;
+        });
+        const auto firstNew=draft.solids.size()+1;
+        for(const auto d:offsets){
+            auto a=draft;
+            for(const auto r:scope){
+                auto o=draft.solids[r-1];translate(o,d.x,0,d.z);o.target=fresh;
+                a.solids.push_back(o);
+            }
+            if(replace(std::move(a))){
+                row=firstNew+selectedOffset;field=0;normalizeMovementScope();
+                status="Cloned complete assembly to independent target group "+std::to_string(fresh+1);
+                return true;
+            }
+        }
+        status="No legal 5 cm target-group clone placement";return false;
+    }
     bool duplicate(){
         if(!row){status="Select an object to duplicate";return false;}
         const bool solid=isSolid();
