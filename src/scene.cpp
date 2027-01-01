@@ -853,6 +853,7 @@ void validateArena(const gritbreak::ArenaSpec& a) {
     if(a.solids.size()<2||a.solids.size()+a.stock.size()>64)
         throw std::runtime_error("Arena: expected 2-64 total objects");
     unsigned total=0,mask=0;
+    unsigned movable=0;
     struct Bounds { float x,y,z,X,Y,Z; };
     std::vector<Bounds> boxes;
     auto place=[&](Bounds b){
@@ -875,12 +876,21 @@ void validateArena(const gritbreak::ArenaSpec& a) {
         if(o.target<0?(o.material!=3||o.support!=2):(o.material==3||o.support==2))
             throw std::runtime_error("Arena: fixed hardware vs breakable target role");
         if(o.support==3&&o.nz<5)throw std::runtime_error("Arena: shoulder support needs 5+ depth cells");
-        if(o.target>=0)mask|=1u<<o.target;
+        if(o.target>=0){
+            mask|=1u<<o.target;
+            movable+=unsigned(o.nx*(o.ny-(o.support==1?1:0))*(o.nz-(o.support==3?4:0)));
+        }
         total+=unsigned(o.nx*o.ny*o.nz);
         if(total>60000)throw std::runtime_error("Arena: 60000-grain authoring budget exceeded");
         place({(o.x-o.nx)*.01f,(o.y-o.ny)*.01f,(o.z-o.nz)*.01f,(o.x+o.nx)*.01f,(o.y+o.ny)*.01f,(o.z+o.nz)*.01f});
     }
     if(std::popcount(mask)<2)throw std::runtime_error("Arena: at least two independent target groups required");
+    const auto& c=a.contract;
+    if(c.enabled<0||c.enabled>1||c.percent<1||c.percent>100||c.groups<2||c.groups>3||
+       c.displaced<1||c.displaced>60000||c.seconds<5||c.seconds>300)
+        throw std::runtime_error("Arena: invalid authored contract settings");
+    if(c.enabled&&(c.groups>std::popcount(mask)||unsigned(c.displaced)>movable))
+        throw std::runtime_error("Arena: contract requests unavailable target groups or movable grains");
     for(const auto& o:a.stock){
         if(o.count<1||o.count>30000||o.x< -136||o.hiX>155||o.z< -68||o.hiZ>68||
            o.x>155||o.hiX< -136||o.z>68||o.hiZ< -68||o.hiX-o.x<8||o.hiZ-o.z<8||o.y<0||o.y>110)
@@ -895,7 +905,7 @@ void validateArena(const gritbreak::ArenaSpec& a) {
 }
 }
 gritbreak::ArenaSpec gritbreak::readArena(std::istream& in){
-    ArenaSpec s;std::string line;unsigned lineno=0;bool header=false,seedSeen=false,done=false;
+    ArenaSpec s;std::string line;unsigned lineno=0;bool header=false,seedSeen=false,done=false,contractSeen=false;int version=0;
     // A character-level bounded read avoids allocating attacker-sized lines.
     for(char ch;in.get(ch);){
         if(ch!='\n'){if(line.size()>=256)throw std::runtime_error("Arena: line too long");line+=ch;continue;}
@@ -904,9 +914,14 @@ gritbreak::ArenaSpec gritbreak::readArena(std::istream& in){
         std::istringstream row(line.substr(0,line.find('#')));row.imbue(std::locale::classic());line.clear();
         std::string key,extra;if(!(row>>key))continue;
         bool ok=true;
-        if(!header){int version=0;ok=key=="GRITARENA"&&bool(row>>version)&&version==1;header=ok;}
+        if(!header){ok=key=="GRITARENA"&&bool(row>>version)&&(version==1||version==2);header=ok;}
         else if(done)ok=false;
         else if(key=="seed"&&!seedSeen){long long seed=-1;ok=bool(row>>seed)&&seed>=0&&seed<=4294967295LL;if(ok)s.seed=static_cast<unsigned>(seed);seedSeen=ok;}
+        else if(key=="contract"&&version==2&&!contractSeen){
+            auto& c=s.contract;
+            ok=bool(row>>c.enabled>>c.percent>>c.groups>>c.displaced>>c.seconds);
+            contractSeen=ok;
+        }
         else if(key=="solid"){ArenaSolid o{};ok=bool(row>>o.target>>o.material>>o.support>>o.seam>>o.x>>o.y>>o.z>>o.nx>>o.ny>>o.nz);if(ok)s.solids.push_back(o);}
         else if(key=="stock"){ArenaStock o{};ok=bool(row>>o.count>>o.x>>o.y>>o.z>>o.hiX>>o.hiZ);if(ok)s.stock.push_back(o);}
         else if(key=="end"){done=true;}
@@ -914,14 +929,16 @@ gritbreak::ArenaSpec gritbreak::readArena(std::istream& in){
         if(!ok||row>>extra)throw std::runtime_error("Arena: malformed line "+std::to_string(lineno));
         if(s.solids.size()+s.stock.size()>64)throw std::runtime_error("Arena: too many objects");
     }
-    if(in.bad()||!line.empty()||!header||!seedSeen||!done)throw std::runtime_error("Arena: incomplete file (final newline required)");
+    if(in.bad()||!line.empty()||!header||!seedSeen||!done||(version==2&&!contractSeen))throw std::runtime_error("Arena: incomplete file (final newline required)");
     validateArena(s);return s;
 }
 void gritbreak::writeArena(std::ostream& out,const ArenaSpec& s){
     validateArena(s);
     // Assemble in classic locale so save/reopen is independent of machine locale.
     std::ostringstream data;data.imbue(std::locale::classic());
-    data<<"GRITARENA 1\nseed "<<s.seed<<'\n';
+    const bool custom=s.contract!=ArenaContract{};
+    data<<"GRITARENA "<<(custom?2:1)<<"\nseed "<<s.seed<<'\n';
+    if(custom){const auto& c=s.contract;data<<"contract "<<c.enabled<<' '<<c.percent<<' '<<c.groups<<' '<<c.displaced<<' '<<c.seconds<<'\n';}
     for(const auto& o:s.solids)data<<"solid "<<o.target<<' '<<o.material<<' '<<o.support<<' '<<o.seam<<' '<<o.x<<' '<<o.y<<' '<<o.z<<' '<<o.nx<<' '<<o.ny<<' '<<o.nz<<'\n';
     for(const auto& o:s.stock)data<<"stock "<<o.count<<' '<<o.x<<' '<<o.y<<' '<<o.z<<' '<<o.hiX<<' '<<o.hiZ<<'\n';
     data<<"end\n";out<<data.str();

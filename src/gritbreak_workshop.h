@@ -72,9 +72,13 @@ struct ArenaWorkshop {
     explicit ArenaWorkshop(ArenaSpec a):draft(std::move(a)),preview(authoredArena(draft)){}
     size_t rows()const{return 1+draft.solids.size()+draft.stock.size();}
     bool isSolid()const{return row>0&&row<=draft.solids.size();}
-    size_t fields()const{return row==0?1:isSolid()?10:6;}
+    size_t fields()const{return row==0?6:isSolid()?10:6;}
     void selectRow(int d){row=(row+rows()+(d>0?1:rows()-1))%rows();field=0;}
     void selectField(int d){field=(field+fields()+(d>0?1:fields()-1))%fields();}
+    static int& contractField(ArenaContract& c,size_t f){
+        int* values[]={&c.enabled,&c.percent,&c.groups,&c.displaced,&c.seconds};
+        return *values[f-1];
+    }
     static int& solidField(ArenaSolid& o,size_t f){
         int* values[]={&o.target,&o.material,&o.support,&o.seam,&o.x,&o.y,&o.z,&o.nx,&o.ny,&o.nz};
         return *values[f];
@@ -85,10 +89,11 @@ struct ArenaWorkshop {
     const char* fieldName(size_t f)const{
         static const char* solid[]={"Target","Material","Support","Seam %","Centre X (cm)","Centre Y","Centre Z","Width cells","Height cells","Depth cells"};
         static const char* stock[]={"Count","Min X (cm)","Bottom Y","Min Z","Max X","Max Z"};
-        return row==0?"Seed":isSolid()?solid[f]:stock[f];
+        static const char* world[]={"Seed","Custom contract (0/1)","Required fracture %","Distinct groups","Moved grains","Time limit (s)"};
+        return row==0?world[f]:isSolid()?solid[f]:stock[f];
     }
     long long value(size_t f)const{
-        if(!row)return draft.seed;
+        if(!row){if(!f)return draft.seed;auto c=draft.contract;return contractField(c,f);}
         if(isSolid()){auto o=draft.solids[row-1];return solidField(o,f);}
         auto o=draft.stock[row-1-draft.solids.size()];return stockField(o,f);
     }
@@ -180,9 +185,16 @@ struct ArenaWorkshop {
     }
     bool change(int delta){
         auto a=draft;
-        if(!row){const long long v=static_cast<long long>(a.seed)+delta;
-            if(v<0||v>4294967295LL){status="Seed outside range";return false;}
-            a.seed=static_cast<unsigned>(v);
+        if(!row){
+            if(!field){const long long v=static_cast<long long>(a.seed)+delta;
+                if(v<0||v>4294967295LL){status="Seed outside range";return false;}
+                a.seed=static_cast<unsigned>(v);
+            }else{
+                auto& value=contractField(a.contract,field);
+                const long long v=static_cast<long long>(value)+static_cast<long long>(delta)*(field==4?10:1);
+                if(v<0||v>60000){status="Contract field outside range";return false;}
+                value=int(v);
+            }
         }else if(isSolid()){
             auto& o=a.solids[row-1];
             solidField(o,field)+=delta;

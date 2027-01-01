@@ -125,6 +125,71 @@ int main() {
     }
     ArcadeScore customScore;customScore.reset(custom,false);
     require(customScore.totalBonds[0]>0&&customScore.totalBonds[1]>0&&customScore.totalBonds[2]>0&&customScore.broken==0,"custom contract actual target denominators");
+    {
+        // v1 remains byte-canonical; v2 contract settings are source-only
+        // authoring data and must not modify native geometry or stock.
+        ArenaWorkshop rules(author);
+        require(saved.str().starts_with("GRITARENA 1\n")&&rules.fields()==6,"v1 canonical and staged world fields");
+        rules.field=1;require(rules.change(1)&&rules.draft.contract.enabled==1,"enable authored timed contract");
+        rules.field=2;require(rules.change(-19),"author 5 percent");
+        rules.field=3;require(rules.change(1),"author three distinct groups");
+        rules.field=4;require(rules.change(15),"author 250 displaced original target grains");
+        rules.field=5;require(rules.change(-70),"author 20 second limit");
+        const auto authored=rules.draft.contract;
+        require(authored==ArenaContract{1,5,3,250,20},"exact staged custom rules");
+        require(rules.preview.pos.size()==custom.pos.size()&&rules.preview.source==custom.source&&
+                rules.preview.links.size()==custom.links.size(),"authoring rules preserve native stock and topology");
+        require(!rules.change(-20)&&rules.draft.contract==authored&&rules.undoCount()==5,"out-of-range time refused without history");
+        require(rules.undo()&&rules.draft.contract.seconds==90&&rules.redo()&&rules.draft.contract==authored,
+                "contract settings undo and redo together with authoring data");
+        std::ostringstream file;rules.exportTo(file);
+        require(file.str().starts_with("GRITARENA 2\nseed 73\ncontract 1 5 3 250 20\n"),"explicit canonical v2 rule line");
+        std::istringstream reopen(file.str());
+        auto rebuilt=readArena(reopen);const auto scene=authoredArena(rebuilt);
+        require(rebuilt.contract==authored&&scene.source==custom.source&&scene.links.size()==custom.links.size(),"v2 reload exact contract and finite native stock");
+        for(size_t i=0;i<scene.pos.size();++i){
+            const auto q=scene.pos[i],r=custom.pos[i];require(q.x==r.x&&q.y==r.y&&q.z==r.z&&q.w==r.w,"rules do not regenerate different seed geometry");
+        }
+        auto invalidRule=[&](std::string line){
+            auto raw=file.str();const auto start=raw.find("contract ");const auto end=raw.find('\n',start);
+            raw.replace(start,end-start+1,line);std::istringstream input(raw);
+            try{(void)readArena(input);return false;}catch(const std::runtime_error&){return true;}
+        };
+        require(invalidRule("")&&invalidRule("contract 1 5 3 250 20\ncontract 1 5 3 250 20\n")&&
+                invalidRule("contract 1 0 3 250 20\n")&&invalidRule("contract 1 5 3 60000 20\n")&&
+                invalidRule("contract 1 5 4 250 20\n")&&invalidRule("contract 1 5 3 250 301\n"),
+                "malformed or unattainable version-2 contracts refused");
+        auto missingGroup=rebuilt;for(auto& o:missingGroup.solids)if(o.target==2)o.target=1;
+        bool refused=false;try{(void)authoredArena(missingGroup);}catch(const std::runtime_error&){refused=true;}
+        require(refused,"three groups cannot be required on two-group native seed");
+        std::vector<ParticleSample> sample;
+        for(size_t i=0;i<scene.pos.size();++i){const auto q=scene.pos[i];sample.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,scene.phase[i]&255u,scene.source[i]});}
+        const auto seed=sample;std::vector<uint32_t> bits((scene.links.size()+31)/32);
+        std::array<std::vector<size_t>,3> eligible;
+        for(size_t i=0;i<scene.links.size();++i){
+            const auto l=scene.links[i];const auto tag=scene.source[l.a];
+            if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+3&&tag==scene.source[l.b]&&scene.mat[l.material].linkBreak>0&&
+               !((scene.phase[l.a]&kFlagPinned)&&(scene.phase[l.b]&kFlagPinned)))eligible[tag-arcadeTargetFirst].push_back(i);
+        }
+        auto breakN=[&](unsigned group,unsigned n){for(unsigned i=0;i<n;++i){auto b=eligible[group].at(i);bits[b/32]|=1u<<(b%32);}};
+        auto displace=[&](unsigned n){for(auto& g:sample)if(n&&g.source==arcadeTargetFirst&&!(scene.phase[g.id-1]&kFlagPinned)){g.position.x=seed[g.id-1].position.x+.09f;--n;}require(!n,"enough real source particles");};
+        ArcadeScore score;auto reset=[&](bool free=false){score.reset(scene,free,false,false,authored);sample=seed;std::fill(bits.begin(),bits.end(),0u);};
+        auto tick=[&](float seconds){score.observe(scene,sample,bits,seconds);};
+        reset();require(score.required==(score.total*5+99)/100&&score.contract==authored,"configured threshold and deadline reach score");
+        tick(0);require(score.result==ArcadeResult::Active&&score.stock==3400,"idle no score and exact finite stock");
+        breakN(0,score.required);breakN(1,1);displace(250);tick(1);
+        require(score.result==ArcadeResult::Active,"fracture and movement cannot replace third group");
+        breakN(2,1);sample=seed;displace(249);tick(2);
+        require(score.result==ArcadeResult::Active,"249 displaced cannot satisfy authored 250 threshold");
+        displace(250);tick(3);require(score.result==ArcadeResult::Cleared&&score.stock==3400,"authored all-group contract clears with exact original stock");
+        reset();breakN(0,score.required);breakN(1,1);breakN(2,1);displace(250);tick(20);
+        require(score.result==ArcadeResult::Expired,"simultaneous late clear refused at configured deadline");
+        reset(true);breakN(0,score.required);breakN(1,1);breakN(2,1);displace(250);tick(30);
+        require(score.result==ArcadeResult::Active&&score.stock==3400&&score.chainBonus==0,"free practice cannot award custom timed clear");
+        reset();tick(0);require(score.result==ArcadeResult::Active&&score.broken==0&&score.stock==3400&&score.contract==authored,
+                "retry preserves rules and native stock, clears score");
+        std::cout<<"Authored contracts v2: exact rule roundtrip, native seed and finite stock, timed positive/negative, practice and reset passed\n";
+    }
     // Actual workshop edits use the same native scene builder as gameplay.
     ArenaWorkshop workshop(workshopStarter());
     require(workshop.preview.pos.size()==custom.pos.size()&&workshop.preview.source==custom.source,"workshop starter equals shipped Relay Yard");

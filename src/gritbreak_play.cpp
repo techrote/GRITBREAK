@@ -51,7 +51,7 @@ struct Run {
         level=which;
         rig=Rig::HeavyRam;
         scene=level==16?isolationWorks():level==15?authoredArena(*custom):level==14?pressHall():level==13?cantileverHall(!modifier):level==12?scrapBank():level==11?siloSpill(!modifier):level==10?twinBins(!modifier):level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
-        arcade.freeSmash=level==8||level==9||level==10||level==11||level==12||level==13||level==14||level==15;
+        arcade.freeSmash=level==8||level==9||level==10||level==11||level==12||level==13||level==14||(level==15&&!custom->contract.enabled);
         bankFeedback=modifier;
         driver.catchhouse=level==2;
         driver.tailings=level==3;
@@ -93,7 +93,7 @@ struct Run {
         sim.snapshot(sample);
         if(arcadeMode()){
             if(ticks){
-                if(level==16&&sim.stats().badParticles)arcade.result=ArcadeResult::Invalid;
+                if((level==16||arcade.contract.enabled)&&sim.stats().badParticles)arcade.result=ArcadeResult::Invalid;
                 else arcade.observe(scene,sample,brokenBits,driver.elapsed);
             }
             if(level==11){
@@ -113,7 +113,7 @@ struct Run {
         if(net)driver.position=catchStart;
         if(level==3)driver.position=tailStart;
         driver.cargoCount=static_cast<unsigned>(std::count(scene.source.begin(),scene.source.end(),cargoId));
-        if(arcadeMode())arcade.reset(scene,arcade.freeSmash,level==11,level==16);
+        if(arcadeMode())arcade.reset(scene,arcade.freeSmash,level==11,level==16,level==15?custom->contract:ArenaContract{});
         platen=pressTop;params.gripCount=0;params.ball=false;
         ticks=0; apronStock=0;stockLoad=0; salvage.reset();paused=true; read(0);
     }
@@ -338,11 +338,11 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         b.fill(20,y+39,int((bx-38)*progress),7,RGB(224,174,65));
         if(r.level==16)b.text(20,y+50,L"Flanks "+std::to_wstring(ar.brokenBonds[0])+L"/"+std::to_wstring(chainThreshold(ar.totalBonds[0]))+L"  &  "+std::to_wstring(ar.brokenBonds[1])+L"/"+std::to_wstring(chainThreshold(ar.totalBonds[1]))+L"   "+decimal(r.driver.elapsed)+L" / 45 s",RGB(205,221,221),15);
         else b.text(20,y+50,L"Target bonds "+std::to_wstring(ar.broken)+L" / "+std::to_wstring(ar.total)+
-            (ar.freeSmash?L"":L"  Goal "+std::to_wstring(ar.required))+L"   "+decimal(r.driver.elapsed)+L" s",RGB(205,221,221),15);
+            (ar.freeSmash?L"":L"  Goal "+std::to_wstring(ar.required))+L"   "+decimal(r.driver.elapsed)+(ar.contract.enabled?L" / "+std::to_wstring(ar.contract.seconds)+L" s":L" s"),RGB(205,221,221),15);
         if(r.level==16)b.text(20,y+73,L"CORE: "+std::to_wstring(ar.brokenBonds[2])+L" / "+std::to_wstring(isolationDamageLimit(ar.totalBonds[2]))+L" bonds; moved "+std::to_wstring(ar.movedGrains[2])+L"/"+std::to_wstring(isolationMoveLimit(ar.targetGrains[2])),RGB(101,230,174),14);
         else b.text(20,y+73,std::wstring(r.level==14?L"Beam A ":r.level==13?L"Tower ":r.level==11?L"Gate ":r.level==10?L"Bin A ":r.level==9?L"Carrier ":L"Wall 1 ")+std::to_wstring(ar.brokenBonds[0])+
             (r.level==14?L"  /  Beam B ":r.level==13?L"  /  Upper tray ":r.level==11?L"  /  Apron A ":r.level==10?L"  /  Bin B ":r.level==9?L"  /  Tray ":L"  /  2 ")+std::to_wstring(ar.brokenBonds[1])+
-            (r.level==14?L"  /  Other ":r.level==13?L"  /  Lower tray ":r.level==11?L"  /  Apron B ":r.level==10?L"  /  Tiles ":r.level==9?L"  /  Trip tiles ":L"  /  3 ")+std::to_wstring(ar.brokenBonds[2])+L"     "+(ar.freeSmash?L"Explore":L"Hit 2+ targets; move 100 grains"),RGB(135,172,175),14);
+            (r.level==14?L"  /  Other ":r.level==13?L"  /  Lower tray ":r.level==11?L"  /  Apron B ":r.level==10?L"  /  Tiles ":r.level==9?L"  /  Trip tiles ":L"  /  3 ")+std::to_wstring(ar.brokenBonds[2])+L"     "+(ar.freeSmash?L"Explore":ar.contract.enabled?L"Hit "+std::to_wstring(ar.contract.groups)+L" targets; move "+std::to_wstring(ar.contract.displaced):L"Hit 2+ targets; move 100 grains"),RGB(135,172,175),14);
         b.text(bx,y+12,std::wstring(r.level==14?L"PLATEN  ":r.rig==Rig::BroadRoller?L"BROAD ROLLER  ":r.rig==Rig::HighStriker?L"HIGH STRIKER  ":L"HEAVY RAM  ")+(r.level==14?decimal(r.platen*100)+L" cm":decimal(std::hypot(r.driver.velocity.x,r.driver.velocity.z))+L" m/s"),RGB(156,218,221),14,FW_BOLD);
         b.text(bx,y+36,((r.level==9||r.level==10||r.level==11)?L"LIFT "+decimal((r.driver.position.y-profile(r.rig).radius)*100)+L"cm  /  MOVING ":L"MOVING >0.15 m/s   ")+std::to_wstring(ar.moving),RGB(205,221,221),14);
         if(r.level==11){
@@ -429,7 +429,7 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
     b.text(left,38,L"Z undo "+std::to_wstring(a.undoCount())+L"   Y redo "+std::to_wstring(a.redoCount()),gold,14);
     auto ws=[](const std::string& str){return std::wstring(str.begin(),str.end());};
     b.text(18,78,L"Object "+std::to_wstring(a.row+1)+L" / "+std::to_wstring(a.rows()),ink,18,FW_BOLD);
-    b.text(18,104,a.row==0?L"World seed":a.isSolid()?L"Solid / target "+std::to_wstring(a.draft.solids[a.row-1].target):L"Finite loose stock",gold);
+    b.text(18,104,a.row==0?L"Seed / contract settings":a.isSolid()?L"Solid / target "+std::to_wstring(a.draft.solids[a.row-1].target):L"Finite loose stock",gold);
     const int fieldStart=132,fieldStep=layout.fieldStep();
     const int fieldFont=fieldStep<22?12:16;
     for(size_t f=0;f<a.fields();++f){

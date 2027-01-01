@@ -170,3 +170,20 @@ Run the hidden native executable with --salvage-witness from an isolated directo
 Key I selects a new paused native arena, not a replacement for an older room. Its authored seed has 13,644 actual particles, including 3,400 finite loose stock grains, and 78,173 native links. Two separately tagged brittle flank walls, a breakable concrete service core and two pinned side rails use the existing arena builder. Green marks the core. Destroy at least 10% of the eligible bonds **in each** of the two flanks and displace at least 50 original movable grains in each by more than 8 cm before 45 simulated seconds. The protected core must remain below both the rounded-up 5% eligible fracture limit and the rounded-up 10% movable-grain displacement limit. A collateral breach wins precedence over simultaneous flank completion. The core cannot grant the chain bonus; free practice remains unranked and can destroy everything. The existing native link/identity observation stream supplies the measurements; there are no scripted fractures.
 
 Host qualification: the full repository CPU contract passed at this increment. It exercises exact seed positions, actual topology/eligible denominators, idle, both-flanks success, excessive damage to one flank, no displacement in the second, simultaneous collateral, intact displacement-only collateral, just-below-limit boundaries, expiry, free practice, invalid identities and reset. These are synthetic readback samples, not evidence of CUDA settling behavior, interactive usability or successful native demolition. Windows/GDI compilation, idle stability of the core and ordinary-input play qualification remain necessary before merge: use both flanks as the positive and impact the core as the negative, confirm F/R and avoid re-routing existing rooms unless affected.
+
+
+## Authored timed contracts (experimental version 2)
+
+The Arena Workshop first row contains Seed / contract settings: Left/Right or click to select fields; plus/minus changes values, Shift increases the step, and the displaced-grain field changes in tens. Set Custom contract (0/1) to 1 and choose the fracture percentage (1–100%), distinct damaged target groups (2–3), required original nonpinned target grains moved more than 8 cm (1–60,000, bounded by the scene's actual movable stock), and time limit (5–300 simulated seconds). Group count must exist in authored breakable solids; missing groups and unreachable moved counts are refused, including on later geometry edits. Settings are part of the same staged undo/redo and copy-shelf transaction; they cannot silently alter particle positions, source identities, materials, links or stock.
+
+A modified rule tuple writes a `GRITARENA 2` file with one required line after the seed, for example:
+
+```text
+GRITARENA 2
+seed 73
+contract 1 5 3 250 20
+# existing solid/stock descriptors...
+end
+```
+
+That tuple starts a timed contract requiring 5% of eligible native target links, at least one broken eligible bond in each of three distinct target groups, 250 distinct original nonpinned target grains actually moved, before 20 simulated seconds. All predicates are simultaneous at one native observation; a late observation cannot claim a win. It is not a simulation or score hack. The same valid staged layout remains available in free-smash after F; free-smash cannot earn a ranked clear, and retry retains the authored rules. Enabling a profile is explicit: v1 and default settings preserve ordinary free-smash starts and legacy standard 24%/two-group/100-grain/90-second scoring. An unmodified v1 file round-trips canonically as v1. Authored rule limits and supported native structure do not promise every arbitrary configuration is winnable. Native Windows GUI/solver play qualification remains outstanding; host tests are synthetic snapshots against real seed data, not native fracture execution.

@@ -115,9 +115,9 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
     else if (elapsed >= deadline) result=Result::Expired;
 }
 
-void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery,bool isolationMode) {
+void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery,bool isolationMode,const ArenaContract& authored) {
     *this=ArcadeScore{};
-    freeSmash=free;isolation=isolationMode;
+    freeSmash=free;isolation=isolationMode;contract=authored;
     siloRecoveryEnabled=siloRecovery;
     if(siloRecoveryEnabled)siloRecoverySince.assign(scene.pos.size(),-1.f);
     for(size_t i=0;i<scene.source.size();++i){
@@ -133,7 +133,7 @@ void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery,bool isol
             ++totalBonds[tag-arcadeTargetFirst];++total;
         }
     }
-    required=isolation?chainThreshold(totalBonds[0])+chainThreshold(totalBonds[1]):(total*arcadeTargetPercent+99)/100;
+    required=isolation?chainThreshold(totalBonds[0])+chainThreshold(totalBonds[1]):(total*unsigned(contract.enabled?contract.percent:arcadeTargetPercent)+99)/100;
 }
 void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sample,
                           std::span<const uint32_t> bits,float elapsed) {
@@ -227,8 +227,10 @@ void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sam
     }else if(!freeSmash){
         const auto displaced=moved[0]+moved[1]+moved[2];
         const unsigned engaged=(damaged[0]>0)+(damaged[1]>0)+(damaged[2]>0);
-        if(broken>=required&&engaged>=2&&displaced>=100)result=ArcadeResult::Cleared;
-        else if(elapsed>=arcadeDuration)result=ArcadeResult::Expired;
+        if(contract.enabled&&elapsed>=float(contract.seconds))result=ArcadeResult::Expired;
+        else if(broken>=required&&engaged>=unsigned(contract.enabled?contract.groups:2)&&
+                displaced>=unsigned(contract.enabled?contract.displaced:100))result=ArcadeResult::Cleared;
+        else if(!contract.enabled&&elapsed>=arcadeDuration)result=ArcadeResult::Expired;
     }
 }
 }
