@@ -1,9 +1,11 @@
 // GPL-3.0-only. CPU checks for authored geometry and game rules, not GPU physics.
 #include "gritbreak.h"
+#include "gritbreak_workshop.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <fstream>
 #include <sstream>
 
@@ -32,6 +34,72 @@ int main() {
     }
     ArcadeScore customScore;customScore.reset(custom,false);
     require(customScore.totalBonds[0]>0&&customScore.totalBonds[1]>0&&customScore.totalBonds[2]>0&&customScore.broken==0,"custom contract actual target denominators");
+    // Actual workshop edits use the same native scene builder as gameplay.
+    ArenaWorkshop workshop(workshopStarter());
+    require(workshop.preview.pos.size()==custom.pos.size()&&workshop.preview.source==custom.source,"workshop starter equals shipped Relay Yard");
+    workshop.selectRow(1);workshop.selectField(1);workshop.selectField(1);workshop.selectField(1);
+    require(workshop.fieldName(3)==std::string("Seam %")&&workshop.change(5)&&workshop.value(3)==70,"workshop seam edit");
+    require(workshop.preview.links.size()==custom.links.size(),"seam edit retains geometry");
+    auto seamChanged=false;
+    for(size_t i=0;i<custom.links.size();++i)seamChanged|=workshop.preview.links[i].weaker!=custom.links[i].weaker;
+    require(seamChanged,"workshop seam changes native bond settings");
+    auto initialCount=workshop.preview.pos.size();
+    require(workshop.add(true)&&workshop.preview.pos.size()==initialCount+100,"new stock creates finite native grains");
+    auto staged=workshop.draft;
+    require(!workshop.change(1000)&&workshop.preview.pos.size()==initialCount+100&&workshop.draft.stock.back().count==100,"invalid edit leaves valid preview intact");
+    std::ostringstream workshopSaved;workshop.exportTo(workshopSaved);
+    require(workshop.change(1)&&workshop.preview.pos.size()==initialCount+200,"count edit changes native stock");
+    std::istringstream workshopReopen(workshopSaved.str());
+    require(workshop.import(workshopReopen)&&workshop.preview.pos.size()==initialCount+100,"workshop reopen restores saved edit");
+    std::istringstream invalid("GRITARENA 2\nseed 1\nend\n");
+    require(!workshop.import(invalid)&&workshop.preview.pos.size()==initialCount+100,"bad import does not touch staged scene");
+    require(workshop.remove()&&workshop.preview.pos.size()==initialCount,"remove loose stock returns exact native count");
+    require(workshop.add(false)&&workshop.preview.pos.size()==initialCount+4*5*4,"workshop adds actual native solid");
+    require(workshop.remove()&&workshop.preview.pos.size()==initialCount,"removing solid is reversible");
+    workshop.row=1;workshop.field=4;
+    require(!workshop.change(-100)&&workshop.draft.solids[0].x==staged.solids[0].x,"obstructed spawn edit is transactional");
+    // History rebuilds exact real Scene data, rather than restoring just label/count.
+    auto identicalScene=[](const Scene& a,const Scene& b){
+        if(a.pos.size()!=b.pos.size()||a.source!=b.source||a.phase!=b.phase||
+            a.groupStart!=b.groupStart||a.links.size()!=b.links.size())return false;
+        for(size_t n=0;n<a.pos.size();++n){const auto x=a.pos[n],y=b.pos[n];
+            if(x.x!=y.x||x.y!=y.y||x.z!=y.z||x.w!=y.w)return false;}
+        for(size_t n=0;n<a.links.size();++n){const auto x=a.links[n],y=b.links[n];
+            if(x.a!=y.a||x.b!=y.b||x.rest!=y.rest||x.material!=y.material||x.weaker!=y.weaker)return false;}
+        return true;
+    };
+    ArenaWorkshop history(workshopStarter());
+    require(!history.undo()&&!history.redo()&&identicalScene(history.preview,custom),"empty history no change");
+    history.row=1;history.field=3;
+    require(history.change(5)&&history.undoCount()==1&&history.redoCount()==0,"history seam edit recorded");
+    auto modified=history.preview;
+    require(!identicalScene(modified,custom),"seam change is actual native bond difference");
+    require(history.add(true)&&history.undoCount()==2,"history insertion recorded");
+    const auto added=history.preview;
+    require(history.undo()&&history.row==1&&history.field==3&&identicalScene(history.preview,modified),"undo stock insertion restores seam and selection exactly");
+    require(history.undo()&&identicalScene(history.preview,custom)&&history.redoCount()==2,"undo seam restores exact original native scene");
+    require(!history.change(1000)&&history.redoCount()==2&&history.undoCount()==0,"invalid edit preserves both histories");
+    require(history.change(0)&&history.redoCount()==2&&history.undoCount()==0,"no-op edit preserves redo");
+    require(history.redo()&&identicalScene(history.preview,modified)&&history.redoCount()==1,"redo seam exact");
+    require(history.redo()&&identicalScene(history.preview,added)&&history.row==history.rows()-1,"redo insertion exact including selection");
+    require(history.remove()&&identicalScene(history.preview,modified),"remove returns to prior real geometry");
+    require(history.undo()&&identicalScene(history.preview,added),"undo removal restores unique finite stock");
+    require(history.redo()&&identicalScene(history.preview,modified),"redo removal restores old native scene");
+    const auto beforeInvalid=history.undoCount();
+    std::istringstream badHistory("GRITARENA 2\nseed 1\nend\n");
+    require(!history.import(badHistory)&&history.undoCount()==beforeInvalid&&identicalScene(history.preview,modified),"invalid import does not change history");
+    std::istringstream goodHistory(saved.str());
+    require(history.import(goodHistory)&&identicalScene(history.preview,custom),"valid import becomes staged edit");
+    require(history.undo()&&identicalScene(history.preview,modified),"undo import restores previous geometry");
+    require(history.redo()&&identicalScene(history.preview,custom),"redo import restores loaded geometry");
+    require(history.undo(),"return to seam-edited state before divergent edit");
+    history.row=1;history.field=3;
+    require(history.change(1)&&history.redoCount()==0&&!history.redo(),"new successful divergent edit clears redo only");
+    history.row=0;history.field=0;
+    for(size_t n=0;n<ArenaWorkshop::historyLimit+2;n++)require(history.change(1),"bounded history seed edit");
+    require(history.undoCount()==ArenaWorkshop::historyLimit,"bounded history no unlimited snapshots");
+    for(size_t n=0;n<ArenaWorkshop::historyLimit;n++)require(history.undo(),"retained history reverses");
+    require(!history.undo()&&history.redoCount()==ArenaWorkshop::historyLimit,"oldest evicted entry cannot be undone");
     auto rejected=[](std::string str){try{std::istringstream in(str);readArena(in);return false;}catch(const std::runtime_error&){return true;}};
     require(rejected(saved.str()+"solid 0 1 1 65 2 2 2 2 2 2\n"),"post-end records rejected");
     require(rejected("GRITARENA 2\nseed 73\nend\n"),"unsupported schema rejected");
@@ -257,6 +325,79 @@ int main() {
     ArcadeScore siloScore;siloScore.reset(silo,true);
     require(siloScore.totalBonds[0]>8000&&siloScore.totalBonds[1]>1000&&siloScore.totalBonds[2]>1000,"gate and apron tiles real independent targets");
     require(inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{-.2f,.10f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.30f,0},{},.01f,0,arcadeStockId})&&!inSiloApron({1,{0,.10f,0},{},.01f,0,arcadeTargetFirst}),"only actual low released bulk counted in apron");
+    // Actual Silo stock/retainer seed, constructed observer snapshots. No GPU
+    // trajectory or reachability claim: the native witness remains independent.
+    std::vector<ParticleSample> siloSamples;
+    std::vector<size_t> salvageIds;
+    for(size_t i=0;i<silo.pos.size();++i){
+        const auto& q=silo.pos[i];
+        siloSamples.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,0,silo.source[i]});
+        if(silo.source[i]==arcadeStockId&&salvageIds.size()<siloRecoveryGoal*2)salvageIds.push_back(i);
+    }
+    require(salvageIds.size()==siloRecoveryGoal*2,"enough actual silo identities for disjoint recovery cohorts");
+    auto siloBits=std::vector<uint32_t>((silo.links.size()+31)/32);
+    auto qualifyGate=[&]{
+        unsigned n=0;
+        for(size_t i=0;i<silo.links.size()&&n<chainThreshold(siloScore.totalBonds[0]);++i){
+            auto l=silo.links[i];
+            if(silo.source[l.a]==arcadeTargetFirst&&silo.source[l.b]==arcadeTargetFirst&&
+                silo.mat[l.material].linkBreak>0&&!((silo.phase[l.a]&kFlagPinned)&&(silo.phase[l.b]&kFlagPinned))){
+                siloBits[i/32]|=1u<<(i%32);++n;
+            }
+        }
+        require(n==chainThreshold(siloScore.totalBonds[0]),"recovery gate opens only with real eligible fracture bitmap");
+    };
+    auto moveSalvage=[&](unsigned offset,unsigned count,float speed){
+        for(unsigned k=0;k<count;++k){
+            auto i=salvageIds[offset+k];auto& g=siloSamples[i];
+            g.position={.60f,.04f,-.30f+.01f*float(k%60)};
+            g.velocity={speed,0,0};
+        }
+    };
+    auto restoreSalvage=[&]{
+        for(auto i:salvageIds){const auto& q=silo.pos[i];siloSamples[i].position={q.x,q.y,q.z};siloSamples[i].velocity={};}
+    };
+    siloScore.reset(silo,true,true);
+    for(unsigned k=1;k<=7;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==0&&!siloScore.siloRecoveryCleared,"untouched silo cannot earn salvage");
+    moveSalvage(0,siloRecoveryGoal,0);
+    for(unsigned k=8;k<=15;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==0&&!siloScore.siloRecoveryCleared,"stock in apron alone without gate damage cannot credit");
+    qualifyGate();
+    moveSalvage(0,siloRecoveryGoal,.5f);
+    for(unsigned k=16;k<=23;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==0&&!siloScore.siloRecoveryCleared,"fast stock in apron does not count as held");
+    moveSalvage(0,siloRecoveryGoal,0);
+    for(unsigned k=24;k<=27;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    siloScore.observe(silo,siloSamples,siloBits,2.7f);
+    require(siloScore.siloRecovered==0,"short dwell and repeated time cannot credit");
+    restoreSalvage();moveSalvage(siloRecoveryGoal,siloRecoveryGoal,0);
+    for(unsigned k=28;k<=31;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==0,"different cohort cannot inherit dwell");
+    siloScore.observe(silo,siloSamples,siloBits,4.f);
+    require(siloScore.siloRecovered==0,"unobserved gap cannot substitute for continuous dwell");
+    for(unsigned k=41;k<=45;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==siloRecoveryGoal&&siloScore.siloRecoveryCleared&&
+        siloScore.siloBestRecovered==siloRecoveryGoal&&siloScore.result==ArcadeResult::Active&&
+        siloScore.chainBonus==0,"genuine stock IDs with sufficient observed dwell earn optional unranked badge");
+    restoreSalvage();siloScore.observe(silo,siloSamples,siloBits,4.6f);
+    require(siloScore.siloRecovered==0&&siloScore.siloBestRecovered==siloRecoveryGoal&&siloScore.siloRecoveryCleared,
+        "actual occupancy drops; one earned badge remains run-local");
+    siloScore.reset(silo,false,true);
+    require(siloScore.siloRecovered==0&&siloScore.siloBestRecovered==0&&!siloScore.siloRecoveryCleared,"reset clears optional badge");
+    moveSalvage(0,siloRecoveryGoal-1,0);
+    for(unsigned k=1;k<=7;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(siloScore.siloRecovered==siloRecoveryGoal-1&&!siloScore.siloRecoveryCleared&&siloScore.result==ArcadeResult::Active,
+        "partial salvage remains separate from destruction win in timed mode");
+    auto wrongSilo=siloSamples;wrongSilo[salvageIds[siloRecoveryGoal-1]]=wrongSilo[salvageIds[0]];
+    siloScore.observe(silo,wrongSilo,siloBits,.8f);
+    require(siloScore.result==ArcadeResult::Invalid&&!siloScore.siloRecoveryCleared,"duplicate original identity cannot produce badge");
+    siloScore.reset(silo,true);
+    moveSalvage(0,siloRecoveryGoal,0);
+    for(unsigned k=1;k<=7;++k)siloScore.observe(silo,siloSamples,siloBits,.1f*k);
+    require(!siloScore.siloRecoveryEnabled&&!siloScore.siloRecoveryCleared&&siloScore.siloRecoverySince.empty(),
+        "other modes have no extra recovery state");
+    std::cout<<"Silo recovery badge: 12 identity, gate, dwell, mode, negative and reset checks passed\n";
     const auto bank=scrapBank(), bankAgain=scrapBank();
     require(bank.source==bankAgain.source&&bank.pos.size()==bankAgain.pos.size()&&bank.links.size()==bankAgain.links.size(),"Scrap Bank repeatable finite scene");
     require(std::count(bank.source.begin(),bank.source.end(),arcadeStockId)==8000,"Scrap Bank stock");
@@ -293,7 +434,7 @@ int main() {
         const auto& q=yard.pos[i];samples.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,yard.phase[i]&255u,yard.source[i]});
     }
     std::vector<uint32_t> bits((yard.links.size()+31)/32);
-    std::vector<size_t> rail,target0,target1;
+    std::vector<size_t> rail,target0,target1,target2;
     for(size_t i=0;i<yard.links.size();++i){
         const auto& l=yard.links[i];const auto tag=yard.source[l.a];
         require(yard.source[l.b]==tag,"no scripted cross-wall link");
@@ -302,6 +443,7 @@ int main() {
         if(((yard.phase[l.a]&kFlagPinned)&&(yard.phase[l.b]&kFlagPinned)))continue;
         if(tag==arcadeTargetFirst)target0.push_back(i);
         if(tag==arcadeTargetFirst+1)target1.push_back(i);
+        if(tag==arcadeTargetFirst+2)target2.push_back(i);
     }
     require(std::all_of(weakArc.begin(),weakArc.end(),[](unsigned n){return n>1000;})&&
             std::all_of(pinsArc.begin(),pinsArc.end(),[](unsigned n){return n>100;}),"grounded seam-bearing independent targets");
@@ -336,6 +478,59 @@ int main() {
     require(arc.result==ArcadeResult::Invalid,"duplicate/missing stable identity invalidates observation");
     arc.reset(yard,false);arc.observe(yard,samples,{},.1f);
     require(arc.result==ArcadeResult::Invalid,"missing native link bitmap cannot score");
+    // Optional timed-contract combo credit uses first physical threshold
+    // crossings; it does not change the existing win predicate or ranking.
+    require(chainThreshold(0)==0&&chainThreshold(1)==1&&chainThreshold(10)==1&&chainThreshold(11)==2,
+            "chain threshold rounds upwards, not to zero");
+    // Keep native target coordinates unchanged so this arm cannot accidentally
+    // clear the normal contract on the way to the three-event score.
+    for(auto& g:samples){const auto& q=yard.pos[g.id-1];g.position={q.x,q.y,q.z};g.velocity={};}
+    auto fracturePrefix=[&](const std::vector<size_t>& links,unsigned n){
+        for(unsigned k=0;k<n;++k){const auto i=links[k];bits[i/32]|=1u<<(i%32);}
+    };
+    require(target2.size()==arc.totalBonds[2],"third target exact denominator");
+    arc.reset(yard,false);std::fill(bits.begin(),bits.end(),0);
+    fracturePrefix(target0,chainThreshold(arc.totalBonds[0])-1);
+    for(auto i:rail)bits[i/32]|=1u<<(i%32);
+    arc.observe(yard,samples,bits,.5f);
+    require(arc.chainGroups==0&&arc.bestChain==0&&arc.chainBonus==0,"subthreshold and non-scoring rails no chain");
+    fracturePrefix(target0,chainThreshold(arc.totalBonds[0]));
+    arc.observe(yard,samples,bits,1.f);
+    require(arc.chainGroups==1&&arc.chainLength==1&&arc.bestChain==1&&arc.chainBonus==0,"first target only seeds chain");
+    arc.observe(yard,samples,bits,1.f);
+    require(arc.chainLength==1&&arc.chainBonus==0,"same-time repeats never duplicate credit");
+    fracturePrefix(target0,static_cast<unsigned>(target0.size()));
+    arc.observe(yard,samples,bits,2.f);
+    require(arc.lastChainTime==1.f&&arc.chainLength==1,"further breakage in an already credited target cannot refresh chain");
+    fracturePrefix(target1,chainThreshold(arc.totalBonds[1]));
+    arc.observe(yard,samples,bits,4.f);
+    require(arc.chainGroups==3&&arc.chainLength==2&&arc.bestChain==2&&arc.chainBonus==50,"inclusive 3s second-target chain");
+    arc.observe(yard,samples,bits,7.1f);
+    require(arc.chainLength==0&&arc.bestChain==2&&arc.chainBonus==50,"expired window preserves best and earned bonus");
+    fracturePrefix(target2,chainThreshold(arc.totalBonds[2]));
+    arc.observe(yard,samples,bits,8.f);
+    require(arc.chainGroups==7&&arc.chainLength==1&&arc.bestChain==2&&arc.chainBonus==50&&arc.result==ArcadeResult::Active,
+            "late third target starts new chain; normal contract still requires movement");
+    arc.observe(yard,samples,bits,7.f);
+    require(arc.result==ArcadeResult::Invalid&&arc.chainBonus==50,"stale time rejected without new credit");
+    arc.reset(yard,false);arc.observe(yard,samples,bits,1.f);
+    require(arc.chainGroups==7&&arc.bestChain==3&&arc.chainBonus==150,"simultaneous physical target burst bounded");
+    arc.observe(yard,samples,bits,1.1f);
+    require(arc.chainBonus==150,"all-on repeated burst cannot multiply score");
+    auto reordered=samples;std::reverse(reordered.begin(),reordered.end());
+    arc.reset(yard,false);arc.observe(yard,reordered,bits,1.f);
+    require(arc.chainGroups==7&&arc.bestChain==3&&arc.chainBonus==150,"sample enumeration cannot influence qualified burst");
+    auto clearedBits=bits;std::fill(clearedBits.begin(),clearedBits.end(),0);
+    arc.observe(yard,samples,clearedBits,2.f);
+    require(arc.result==ArcadeResult::Invalid&&arc.chainBonus==150,"stale fracture mask rejected without score change");
+    arc.reset(yard,true);arc.observe(yard,samples,bits,1.f);
+    require(arc.chainGroups==7&&arc.bestChain==3&&arc.chainBonus==0&&arc.result==ArcadeResult::Active,"free practice cannot earn contract bonus");
+    arc.reset(yard,false);
+    require(arc.chainGroups==0&&arc.chainLength==0&&arc.bestChain==0&&arc.chainBonus==0&&arc.lastObservation==0.f,
+            "fresh reset clears combo and observation history");
+    arc.observe(yard,samples,bits,std::numeric_limits<float>::quiet_NaN());
+    require(arc.result==ArcadeResult::Invalid&&arc.chainGroups==0,"nonfinite elapsed rejects scoring");
+    std::cout<<"Arcade chain bonus: 17 threshold, timing, monotonicity, uniqueness, mode and reset checks passed\n";
     std::cout<<"Arcade Yard: "<<yard.pos.size()<<" actual starting grains, "<<yard.links.size()
              <<" native links, "<<arc.total<<" eligible target bonds, "<<arc.required
              <<" threshold, "<<targets[0]<<"/"<<targets[1]<<"/"<<targets[2]<<" movable target grains; host contract passed\n";

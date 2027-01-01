@@ -115,9 +115,11 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
     else if (elapsed >= deadline) result=Result::Expired;
 }
 
-void ArcadeScore::reset(const Scene& scene,bool free) {
+void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery) {
     *this=ArcadeScore{};
     freeSmash=free;
+    siloRecoveryEnabled=siloRecovery;
+    if(siloRecoveryEnabled)siloRecoverySince.assign(scene.pos.size(),-1.f);
     for(size_t i=0;i<scene.source.size();++i){
         const auto tag=scene.source[i];
         if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+arcadeTargetCount&&
@@ -136,7 +138,8 @@ void ArcadeScore::reset(const Scene& scene,bool free) {
 void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sample,
                           std::span<const uint32_t> bits,float elapsed) {
     if(result!=ArcadeResult::Active)return;
-    if(bits.size()!=(scene.links.size()+31)/32||sample.size()!=scene.pos.size()||!required){
+    if(bits.size()!=(scene.links.size()+31)/32||sample.size()!=scene.pos.size()||!required||
+       !std::isfinite(elapsed)||elapsed<lastObservation){
         result=ArcadeResult::Invalid;return;
     }
     std::vector<uint8_t> seen(scene.pos.size());
@@ -171,6 +174,46 @@ void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sam
     for(unsigned i=0;i<arcadeTargetCount;++i)if(damaged[i]<brokenBonds[i]){
         result=ArcadeResult::Invalid;return;
     }
+    // Only a newly crossed physical, eligible group threshold qualifies. A
+    // simultaneous observation is a burst, not evidence of sequential contact.
+    // Validated elapsed time and monotone native fracture counts prevent replays
+    // of old observations from creating credit. No dependence on sample order.
+    if(chainLength&&elapsed-lastChainTime>arcadeChainWindow)chainLength=0;
+    for(unsigned i=0;i<arcadeTargetCount;++i){
+        const unsigned bit=1u<<i;
+        if(!totalBonds[i]||(chainGroups&bit)||damaged[i]<chainThreshold(totalBonds[i]))continue;
+        chainGroups|=bit;
+        if(!freeSmash)chainBonus+=arcadeChainUnit*chainLength;
+        ++chainLength;
+        lastChainTime=elapsed;
+        bestChain=std::max(bestChain,chainLength);
+    }
+    // Recovery is optional and specific to the original Silo's actual apron.
+    // Only validated native original stock, observed below the gate and slow
+    // continuously, can qualify. The original seed starts behind/above it.
+    if(siloRecoveryEnabled){
+        const bool gateOpen=totalBonds[0]&&damaged[0]>=chainThreshold(totalBonds[0]);
+        const bool gap=elapsed-lastObservation>siloRecoveryMaxGap+1e-5f;
+        siloRecovered=0;
+        for(const auto& g:sample){
+            auto& since=siloRecoverySince[g.id-1];
+            const auto& initial=scene.pos[g.id-1];
+            const bool originallyOutside=initial.x<=-.10f||initial.y>=.21f;
+            const bool withinBay=g.position.x<=scene.boxMax.x&&g.position.y>=scene.boxMin.y&&
+                g.position.z>=scene.boxMin.z&&g.position.z<=scene.boxMax.z;
+            const bool settled=gateOpen&&originallyOutside&&withinBay&&inSiloApron(g)&&
+                !(scene.phase[g.id-1]&kFlagPinned)&&
+                std::hypot(g.velocity.x,g.velocity.y,g.velocity.z)<=siloRecoverySpeed;
+            if(!settled)since=-1.f;
+            else {
+                if(since<0||gap)since=elapsed;
+                siloRecovered+=elapsed-since+1e-5f>=siloRecoveryDwell;
+            }
+        }
+        siloBestRecovered=std::max(siloBestRecovered,siloRecovered);
+        siloRecoveryCleared|=siloRecovered>=siloRecoveryGoal;
+    }
+    lastObservation=elapsed;
     movedGrains=moved;brokenBonds=damaged;broken=count;moving=active;stock=loose;
     if(!freeSmash){
         const auto displaced=moved[0]+moved[1]+moved[2];
