@@ -375,12 +375,13 @@ struct WorkshopLayout {
         return false;
     }
 };
-void renderWorkshop(Bitmap& b,const ArenaWorkshop& a){
+void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L""){
     const WorkshopLayout layout(b.w,b.h);const int w=b.w,h=b.h,left=layout.left,cw=layout.cw,ph=layout.ph;
     const auto gold=RGB(242,194,118),muted=RGB(153,181,182),ink=RGB(226,235,232);
     b.clear(RGB(14,19,23));
     b.text(18,12,L"ARENA WORKSHOP",gold,25,FW_BOLD);
     b.text(18,44,L"Click to cycle / drag to arrange",muted);
+    b.text(18,61,shelf.empty()?L"PgUp/PgDn copies; L load":shelf,muted,12);
     b.text(left,38,L"Z undo "+std::to_wstring(a.undoCount())+L"   Y redo "+std::to_wstring(a.redoCount()),gold,14);
     auto ws=[](const std::string& str){return std::wstring(str.begin(),str.end());};
     b.text(18,78,L"Object "+std::to_wstring(a.row+1)+L" / "+std::to_wstring(a.rows()),ink,18,FW_BOLD);
@@ -396,7 +397,7 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a){
     b.text(18,h-174,L"W/X depth   A/D side   Q/E height",muted,14);
     b.text(18,h-151,L"Up/Down object   Left/Right field",muted,14);
     b.text(18,h-128,L"+/- edit / Shift x5   I/O insert / F clone",muted,14);
-    b.text(18,h-105,L"R rotate   Del remove   S save   L reopen",muted,14);
+    b.text(18,h-105,L"R rotate   Del remove   S save   L load",muted,14);
     b.text(18,h-82,L"Enter apply (paused)   Esc discard",gold,14);
     b.text(18,h-49,ws(a.status),ink,14);
     // Colour by actual source identity; selected authored bounds are overlaid.
@@ -436,10 +437,22 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a){
 struct Window {
     Run run;
     std::optional<ArenaWorkshop> workshop;
-    std::filesystem::path savedWorkshop;
+    std::filesystem::path savedWorkshop,workshopDirectory=L".";
+    std::vector<std::filesystem::path> shelf;
+    void refreshShelf(int delta=0){
+        shelf=workshopCopies(workshopDirectory);
+        if(shelf.empty()){savedWorkshop.clear();return;}
+        auto it=std::find(shelf.begin(),shelf.end(),savedWorkshop);
+        int n=it==shelf.end()?int(shelf.size())-1:int(it-shelf.begin())+delta;
+        savedWorkshop=shelf[size_t(std::clamp(n,0,int(shelf.size())-1))];
+    }
+    std::wstring shelfLabel()const{
+        return shelf.empty()?L"No saved copies (S saves)":savedWorkshop.filename().wstring()+L"   PgUp/PgDn / L";
+    }
     void openWorkshop(){
         release();run.paused=true;
         workshop.emplace(run.custom?*run.custom:workshopStarter());
+        refreshShelf();
     }
     void workshopKey(WPARAM k){
         if(!workshop)return;
@@ -467,21 +480,26 @@ struct Window {
         if(k=='Y')a.redo();
         if(k=='I')a.add(false);
         if(k=='O')a.add(true);
+        if(k==VK_PRIOR||k==VK_NEXT){refreshShelf(k==VK_PRIOR?-1:1);a.status="Selected copy; L loads, Enter applies";return;}
         if(k=='S'){
             std::ostringstream out;a.exportTo(out);const auto data=out.str();
             for(int n=1;n<=999;++n){
-                const auto name=L"workshop-"+std::to_wstring(n)+L".arena";
+                const auto name=workshopDirectory/(L"workshop-"+std::to_wstring(n)+L".arena");
                 HANDLE f=CreateFileW(name.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
                 if(f==INVALID_HANDLE_VALUE){if(GetLastError()==ERROR_FILE_EXISTS)continue;a.status="Save failed";return;}
                 DWORD written=0;const bool ok=WriteFile(f,data.data(),DWORD(data.size()),&written,nullptr)&&written==data.size();
                 CloseHandle(f);
                 if(!ok){DeleteFileW(name.c_str());a.status="Save failed";return;}
-                savedWorkshop=name;a.status="Saved workshop-"+std::to_string(n)+".arena";return;
+                savedWorkshop=name;refreshShelf();a.status="Saved workshop-"+std::to_string(n)+".arena";return;
             }
             a.status="No unused workshop filename";
         }
         if(k=='L'){
-            if(savedWorkshop.empty()){a.status="Save a copy first";return;}
+            if(savedWorkshop.empty()){a.status="No saved copies; S saves";return;}
+            // Do not follow a copy that vanished or was replaced by a link.
+            std::error_code ec; if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(savedWorkshop,ec))||ec){
+                a.status="Saved copy unavailable; use PgUp/PgDn";return;
+            }
             std::ifstream in(savedWorkshop);
             if(!in){a.status="Could not open saved copy";return;}
             a.import(in);
@@ -571,6 +589,40 @@ int workshopWitness(){
     std::ofstream receipt("workshop-witness.txt");
     receipt<<"native staged nudge/clone, exact history, discarded transforms, bond-only seam, saved import undo/redo, invalid edit, divergent redo refusal, discard, native apply/reset: exact scene matched; staged grains "<<expected<<" native links "<<v.run.scene.links.size()<<std::endl;
     return receipt?0:61;
+}
+int workshopShelfWitness(){
+    Window writer;writer.openWorkshop();auto& a=*writer.workshop;
+    const auto simple=a.preview;writer.workshopKey('S');
+    if(writer.savedWorkshop.filename()!=L"workshop-1.arena")return 301;
+    writer.workshopKey('O');const auto expanded=a.preview;writer.workshopKey('S');
+    if(writer.savedWorkshop.filename()!=L"workshop-2.arena"||expanded.pos.size()!=simple.pos.size()+100)return 302;
+    // A later session discovers real older files; unrelated and noncanonical names are ignored.
+    {std::ofstream bad("workshop-10.arena");bad<<"invalid copy";}
+    {std::ofstream ignored("workshop-03.arena");ignored<<"invalid name";}
+    {std::ofstream unrelated("unrelated.arena");unrelated<<"unrelated";}
+    writer.workshopKey(VK_ESCAPE);
+    Window reader;const auto original=reader.run.scene.pos.size();reader.openWorkshop();
+    auto& b=*reader.workshop;if(reader.shelf.size()!=3||reader.savedWorkshop.filename()!=L"workshop-10.arena")return 303;
+    const auto start=b.preview.pos.size();reader.workshopKey('L');
+    if(b.preview.pos.size()!=start||b.undoCount()||b.redoCount())return 304;
+    reader.workshopKey(VK_PRIOR);if(reader.savedWorkshop.filename()!=L"workshop-2.arena")return 305;
+    reader.workshopKey('L');if(b.preview.pos.size()!=expanded.pos.size()||b.undoCount()!=1||reader.run.scene.pos.size()!=original)return 306;
+    reader.workshopKey(VK_PRIOR);reader.workshopKey('L');
+    if(reader.savedWorkshop.filename()!=L"workshop-1.arena"||b.preview.pos.size()!=simple.pos.size()||b.undoCount()!=2)return 307;
+    reader.workshopKey('Z');if(b.preview.pos.size()!=expanded.pos.size()||b.redoCount()!=1)return 308;
+    reader.workshopKey(VK_NEXT);reader.workshopKey(VK_NEXT);reader.workshopKey('L');
+    if(b.preview.pos.size()!=expanded.pos.size()||b.redoCount()!=1)return 309;
+    reader.workshopKey(VK_PRIOR);
+    Bitmap img(1120,760);renderWorkshop(img,b,reader.shelfLabel());if(!img.save("workshop-shelf.bmp"))return 310;
+    reader.workshopKey(VK_RETURN);
+    if(reader.workshop||reader.run.level!=15||!reader.run.paused||reader.run.scene.pos.size()!=expanded.pos.size())return 311;
+    reader.run.paused=false;for(int i=0;i<6;++i)reader.run.advance(0,0,true);
+    const auto stock=std::count_if(reader.run.sample.begin(),reader.run.sample.end(),[](const ParticleSample& p){return p.source==arcadeStockId;});
+    if(stock!=3500||reader.run.sim.stats().badParticles)return 312;
+    reader.run.reset();if(reader.run.scene.pos.size()!=expanded.pos.size()||reader.run.ticks||!reader.run.paused)return 313;
+    std::ofstream out("workshop-shelf-witness.txt");
+    out<<"independent copy discovery 1,2,10; malformed refusal and redo retained; native applied "<<expanded.pos.size()<<" grains "<<expanded.links.size()<<" links; stock "<<stock<<" preserved; 6 actual CUDA ticks; reset exact\n";
+    return out?0:314;
 }
 // Actual production pointer mapping, staged rotation, validation, reset and native apply.
 int workshopPickWitness(){
@@ -672,7 +724,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
         case WM_ERASEBKGND:return 1;
         case WM_PAINT:{
             RECT rc{};GetClientRect(wnd,&rc);PAINTSTRUCT ps{};HDC target=BeginPaint(wnd,&ps);
-            if(rc.right>=540&&rc.bottom>=350){Bitmap b(rc.right,rc.bottom);if(v->workshop)renderWorkshop(b,*v->workshop);else render(b,v->run,v->top,v->boost);BitBlt(target,0,0,b.w,b.h,b.dc,0,0,SRCCOPY);}
+            if(rc.right>=540&&rc.bottom>=350){Bitmap b(rc.right,rc.bottom);if(v->workshop)renderWorkshop(b,*v->workshop,v->shelfLabel());else render(b,v->run,v->top,v->boost);BitBlt(target,0,0,b.w,b.h,b.dc,0,0,SRCCOPY);}
             EndPaint(wnd,&ps);return 0;}
         case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={800,540};return 0;}
         case WM_LBUTTONDOWN:
@@ -1328,6 +1380,7 @@ int witness(){
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--workshop-witness")return workshopWitness();
+    if(std::wstring(args)==L"--workshop-shelf-witness")return workshopShelfWitness();
     if(std::wstring(args)==L"--workshop-pick-witness")return workshopPickWitness();
     if(std::wstring(args)==L"--workshop-drag-witness")return workshopDragWitness();
     if(std::wstring(args)==L"--press-witness")return pressWitness();

@@ -206,6 +206,10 @@ int main() {
     std::cout<<"Workshop orthographic picking and footprint rotations passed\n";
     }
     {
+    require(workshopCopyNumber(L"workshop-1.arena")==1&&workshopCopyNumber(L"workshop-10.arena")==10&&workshopCopyNumber(L"workshop-999.arena")==999,
+        "numbered shelf names parsed precisely");
+    for(const auto& name:{L"workshop-0.arena",L"workshop-03.arena",L"workshop-1000.arena",L"other.arena",L"workshop-2.arena.bak",L"workshop-3x.arena"})
+        require(!workshopCopyNumber(name),"noncanonical shelf name excluded");
     ArenaWorkshop drag(workshopStarter());
     const auto initial=drag.preview;
     const auto before=drag.draft.stock[1];
