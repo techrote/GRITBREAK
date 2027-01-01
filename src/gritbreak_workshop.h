@@ -3,6 +3,8 @@
 #include "gritbreak.h"
 #include <algorithm>
 #include <deque>
+#include <cmath>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -65,6 +67,82 @@ struct ArenaWorkshop {
         if(!row)return draft.seed;
         if(isSolid()){auto o=draft.solids[row-1];return solidField(o,f);}
         auto o=draft.stock[row-1-draft.solids.size()];return stockField(o,f);
+    }
+    // The two orthographic workshop views share authored bounds and hit tests.
+    // Repeated clicks in overlapping projections cycle only the candidates.
+    struct Bounds {float x0,x1,y0,y1,z0,z1;};
+    Bounds bounds(size_t r)const{
+        if(r>0&&r<=draft.solids.size()){
+            const auto o=draft.solids[r-1];
+            return {(o.x-o.nx)*.01f,(o.x+o.nx)*.01f,(o.y-o.ny)*.01f,(o.y+o.ny)*.01f,(o.z-o.nz)*.01f,(o.z+o.nz)*.01f};
+        }
+        const auto o=draft.stock[r-1-draft.solids.size()];
+        const float x0=o.x*.01f,x1=o.hiX*.01f,y0=o.y*.01f,z0=o.z*.01f,z1=o.hiZ*.01f;
+        const int nx=std::max(1,int((x1-x0)/.0224f-.5f)),nz=std::max(1,int((z1-z0)/.0224f-.5f));
+        return {x0,x1,y0,y0+.0205f+float((o.count-1)/(nx*nz))*.0144f,z0,z1};
+    }
+    bool selectAt(bool front,float x,float yz){
+        std::vector<size_t> candidates;
+        for(size_t r=1;r<rows();++r){
+            const auto b=bounds(r);
+            if(x>=b.x0&&x<=b.x1&&yz>=(front?b.y0:b.z0)&&yz<=(front?b.y1:b.z1))candidates.push_back(r);
+        }
+        if(candidates.empty()){status="No object at this point";return false;}
+        auto it=std::find(candidates.begin(),candidates.end(),row);
+        row=(it!=candidates.end()&&++it!=candidates.end())?*it:candidates.front();
+        field=0;
+        status=candidates.size()>1?"Overlapping bounds: click again to cycle":"Selected object";
+        return true;
+    }
+    // One pointer gesture previews a descriptor translation; validation and
+    // history happen only on release, never on a mouse-move event.
+    struct Drag {size_t row; bool front; float originX,originYZ; int dx=0,dy=0,dz=0;};
+    std::optional<Drag> drag;
+    bool beginDrag(bool front,float x,float yz){
+        drag.reset();
+        if(!std::isfinite(x)||!std::isfinite(yz)||!selectAt(front,x,yz))return false;
+        drag=Drag{row,front,x,yz};
+        return true;
+    }
+    void cancelDrag(){
+        if(drag){drag.reset();status="Pointer move canceled";}
+    }
+    bool dragTo(bool front,float x,float yz){
+        if(!drag||drag->front!=front||drag->row!=row||!std::isfinite(x)||!std::isfinite(yz))return false;
+        const double dx=(double(x)-drag->originX)*100.,d=(double(yz)-drag->originYZ)*100.;
+        if(std::abs(dx)>300.5||std::abs(d)>300.5)return false;
+        drag->dx=int(std::lround(dx));drag->dy=front?int(std::lround(d)):0;
+        drag->dz=front?0:int(std::lround(d));
+        if(drag->dx||drag->dy||drag->dz)status="Release pointer to validate placement";
+        return true;
+    }
+    Bounds dragBounds()const{
+        auto b=bounds(drag->row);
+        const float dx=drag->dx*.01f,dy=drag->dy*.01f,dz=drag->dz*.01f;
+        b.x0+=dx;b.x1+=dx;b.y0+=dy;b.y1+=dy;b.z0+=dz;b.z1+=dz;
+        return b;
+    }
+    bool finishDrag(bool front,float x,float yz){
+        if(!dragTo(front,x,yz)){cancelDrag();return false;}
+        const auto move=*drag;drag.reset();
+        if(!move.dx&&!move.dy&&!move.dz)return true;
+        return nudge(move.dx,move.dy,move.dz);
+    }
+    // Rotate the authored footprint in 90-degree increments about its centre.
+    // Preserve counts and source role; reject geometry outside the native bounds
+    // and stock centres that cannot be exactly represented on the 1 cm grid.
+    bool quarterTurn(){
+        if(!row){status="Select an object to rotate";return false;}
+        auto a=draft;
+        if(isSolid()){
+            auto& o=a.solids[row-1];std::swap(o.nx,o.nz);
+        }else{
+            auto& o=a.stock[row-1-a.solids.size()];
+            const int cx=o.x+o.hiX,cz=o.z+o.hiZ,dx=o.hiX-o.x,dz=o.hiZ-o.z;
+            if((cx-dz)%2||(cz-dx)%2){status="Rotation needs a half-centimetre centre shift";return false;}
+            o.x=(cx-dz)/2;o.hiX=(cx+dz)/2;o.z=(cz-dx)/2;o.hiZ=(cz+dx)/2;
+        }
+        return replace(std::move(a));
     }
     bool replace(ArenaSpec candidate){
         try{
