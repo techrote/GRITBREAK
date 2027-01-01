@@ -19,6 +19,7 @@
 #include "gritbreak_workshop.h"
 #include "gritbreak_tour.h"
 #include "gritbreak_salvage.h"
+#include "gritbreak_replay.h"
 
 namespace {
 using namespace gritbreak;
@@ -31,6 +32,7 @@ struct Run {
     ArcadeScore arcade;
     ContractTour tour;
     SalvageJob salvage;
+    AuthoredReplay replay;
     std::vector<uint32_t> brokenBits;
     std::vector<ParticleSample> sample;
     unsigned ticks=0, seated=0, apronStock=0;
@@ -49,6 +51,7 @@ struct Run {
         if(which==15&&!custom)return;
         tour.cancel();salvage.cancel();
         level=which;
+        if(level==15)replay.select(*custom);
         rig=Rig::HeavyRam;
         scene=level==16?isolationWorks():level==15?authoredArena(*custom):level==14?pressHall():level==13?cantileverHall(!modifier):level==12?scrapBank():level==11?siloSpill(!modifier):level==10?twinBins(!modifier):level==9?transferWorks(true,!modifier):level==8?transferWorks():arcadeMode()?arcadeYard():level==3?tailingsVault(modifier):level==2?catchhouseVault(modifier):sluiceVault();
         arcade.freeSmash=level==8||level==9||level==10||level==11||level==12||level==13||level==14||(level==15&&!custom->contract.enabled);
@@ -95,6 +98,7 @@ struct Run {
             if(ticks){
                 if((level==16||arcade.contract.enabled)&&sim.stats().badParticles)arcade.result=ArcadeResult::Invalid;
                 else arcade.observe(scene,sample,brokenBits,driver.elapsed);
+                if(level==15)replay.finish(rig,arcade,ticks);
             }
             if(level==11){
                 apronStock=static_cast<unsigned>(std::count_if(sample.begin(),sample.end(),inSiloApron));
@@ -104,6 +108,7 @@ struct Run {
         seated=driver.seated;
     }
     void reset(){
+        if(level==15)replay.reset();
         sim.reset();
         const bool net=driver.catchhouse;
         driver=Driver{}; driver.catchhouse=net;driver.tailings=level==3;
@@ -329,6 +334,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         if(r.level==11&&ar.siloRecoveryCleared&&!failed&&!r.paused)
             status=met?L"CONTRACT + SALVAGE CLEARED":ar.freeSmash?L"FREE SMASH / SALVAGE SECURED":L"SALVAGE SECURED / DEMOLISH";
         if(r.salvage.active)status=r.salvage.result==SalvageResult::Cleared?L"SALVAGE CLEARED":r.salvage.result==SalvageResult::Expired?L"SALVAGE TIME UP":r.salvage.result==SalvageResult::Invalid?L"INVALID SALVAGE / RESET":r.paused?L"SALVAGE READY / PAUSED":L"RECOVER STOCK / WITHDRAW";
+        if(r.level==15&&r.replay.newBest)status+=L" / NEW BEST";
         b.text(20,y+8,status,(met||(r.salvage.active&&r.salvage.result==SalvageResult::Cleared))?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
         const int bx=std::max(w-300,20);
         b.fill(20,y+39,bx-38,7,RGB(48,62,64));
@@ -352,7 +358,10 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         else b.text(bx,y+58,r.level==12?L"STOCK LOAD  "+std::to_wstring(int(r.stockLoad*100))+L"%":L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
         const auto chainText=ar.freeSmash?L"PRACTICE x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain):
             L"CHAIN x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain)+L" +"+std::to_wstring(ar.chainBonus);
-        b.text(bx,y+78,L"GRAINS "+std::to_wstring(r.sample.size())+L"  /  "+chainText,
+        if(r.level==15&&ar.contract.enabled){
+            const auto& record=r.replay.record(r.rig);
+            b.text(bx,y+78,L"BEST "+(record.bestTicks?decimal(record.bestTicks*frameDt)+L"s":L"--")+L" / "+std::to_wstring(record.clears)+L" of "+std::to_wstring(record.finishes)+L" clears",RGB(135,172,175),12);
+        }else b.text(bx,y+78,L"GRAINS "+std::to_wstring(r.sample.size())+L"  /  "+chainText,
             ar.chainLength>1?RGB(240,194,99):RGB(135,172,175),12,ar.chainLength>1?FW_BOLD:FW_NORMAL);
         return;
     }
@@ -933,6 +942,41 @@ int tourWitness(){
     ok &= assertStep(!r.tour.active&&!r.arcadeMode()&&r.driver.cargoCount==925&&r.paused,"ordinary Legacy selection cancels tour");
     out<<"qualified "<<ok<<std::endl;return ok?0:322;
 }
+// Hidden native play: actual solver drives the timed Workshop recipe, then retries.
+int replayWitness(){
+    std::ofstream out("replay-witness.txt");
+    if(!out)return 20;
+    std::ifstream input("examples/gritbreak/relay-yard.arena");
+    auto recipe=readArena(input);recipe.contract={1,1,2,50,10};
+    std::stringstream serial;writeArena(serial,recipe);
+    Window v;auto& r=v.run;
+    r.custom=readArena(serial);r.selectLevel(15);
+    const auto stock=static_cast<unsigned>(std::count(r.scene.source.begin(),r.scene.source.end(),arcadeStockId));
+    Bitmap b(1120,760);
+    bool ok=stock==3400&&r.arcade.contract.enabled&&!r.arcade.freeSmash;
+    for(unsigned arm=0;arm<2;++arm){
+        r.retry();r.paused=false;
+        for(unsigned t=0;t<660&&r.playing();++t){
+            const bool drive=arm==0;
+            const float x=!drive?0.f:t<210?1.f:t<390?-1.f:1.f;
+            r.advance(x,0,!drive);
+        }
+        const auto rec=r.replay.record(Rig::HeavyRam);
+        out<<"arm "<<arm<<" ticks "<<r.ticks<<" result "<<int(r.arcade.result)<<" best "<<rec.bestTicks
+           <<" clears "<<rec.clears<<" finishes "<<rec.finishes<<" broken "<<r.arcade.broken
+           <<" moved "<<std::accumulate(r.arcade.movedGrains.begin(),r.arcade.movedGrains.end(),0u)
+           <<" bad "<<r.sim.stats().badParticles<<std::endl;
+        ok &= r.arcade.stock==stock&&!r.sim.stats().badParticles;
+        if(arm==0)ok &= r.arcade.result==ArcadeResult::Cleared&&rec.bestTicks==r.ticks&&rec.clears==1&&rec.finishes==1;
+        else ok &= r.arcade.result==ArcadeResult::Expired&&rec.bestTicks>0&&rec.clears==1&&rec.finishes==2;
+        render(b,r,false,true);ok &= b.save("replay-arm"+std::to_string(arm)+".bmp");
+    }
+    r.toggleFree();ok &= r.arcade.freeSmash&&r.replay.record(Rig::HeavyRam).finishes==2&&!r.replay.newBest;
+    r.toggleFree();ok &= !r.arcade.freeSmash&&r.replay.record(Rig::HeavyRam).finishes==2;
+    r.selectRig(Rig::BroadRoller);ok &= !r.replay.record(Rig::BroadRoller).bestTicks;
+    r.selectLevel(15);ok &= r.replay.record(Rig::HeavyRam).finishes==2;
+    out<<"qualified "<<ok<<std::endl;return ok?0:125;
+}
 int arenaWitness(const std::filesystem::path& path){
     std::ofstream out("arena-witness.txt");
     if(!out)return 20;
@@ -1510,6 +1554,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--catch-settle-diagnostic")return catchSettleDiagnostic();
     if(std::wstring(args)==L"--tail-witness")return tailWitness();
     if(std::wstring(args)==L"--lift-witness")return liftWitness();
+    if(std::wstring(args)==L"--replay-witness")return replayWitness();
     if(std::wstring(args).rfind(L"--arena-witness ",0)==0){
         auto path=std::wstring(args).substr(16);
         if(path.size()>=2&&path.front()==L'"'&&path.back()==L'"')path=path.substr(1,path.size()-2);

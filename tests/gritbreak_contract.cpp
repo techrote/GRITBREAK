@@ -1,5 +1,6 @@
 // GPL-3.0-only. CPU checks for authored geometry and game rules, not GPU physics.
 #include "gritbreak.h"
+#include "gritbreak_replay.h"
 #include "gritbreak_workshop.h"
 #include "gritbreak_tour.h"
 #include "gritbreak_salvage.h"
@@ -840,6 +841,31 @@ int main() {
              <<" native links, "<<arc.total<<" eligible target bonds, "<<arc.required
              <<" threshold, "<<targets[0]<<"/"<<targets[1]<<"/"<<targets[2]<<" movable target grains; host contract passed\n";
 
+    {
+        std::ifstream input("examples/gritbreak/relay-yard.arena");
+        auto recipe=readArena(input);recipe.contract.enabled=1;
+        AuthoredReplay replay;replay.select(recipe);
+        ArcadeScore score;score.contract=recipe.contract;
+        const auto a=Rig::HeavyRam,b=Rig::BroadRoller;
+        replay.finish(a,score,12);
+        require(replay.record(a).finishes==0,"active not a finished attempt");
+        score.result=ArcadeResult::Cleared;replay.finish(a,score,360);replay.finish(a,score,120);
+        require(replay.record(a).bestTicks==360&&replay.record(a).clears==1&&replay.newBest,"single terminal record");
+        replay.reset();replay.finish(a,score,480);
+        require(replay.record(a).bestTicks==360&&replay.record(a).clears==2&&!replay.newBest,"slower retry retains best");
+        replay.reset();score.freeSmash=true;replay.finish(a,score,60);
+        require(replay.record(a).finishes==2,"practice never ranks");
+        replay.reset();score.freeSmash=false;score.result=ArcadeResult::Expired;replay.finish(a,score,900);
+        require(replay.record(a).bestTicks==360&&replay.record(a).finishes==3&&replay.record(a).clears==2,"expiry does not set best");
+        replay.reset();score.result=ArcadeResult::Cleared;replay.finish(b,score,240);
+        require(replay.record(b).bestTicks==240&&replay.record(a).bestTicks==360,"rigs independent");
+        replay.select(recipe);require(replay.record(a).bestTicks==360&&!replay.newBest,"identical recipe keeps PB");
+        ++recipe.contract.seconds;replay.select(recipe);
+        require(!replay.record(a).bestTicks&&!replay.record(b).bestTicks,"rule edit changes identity");
+        replay.finish(a,score,180);++recipe.seed;replay.select(recipe);
+        require(!replay.record(a).bestTicks,"seed edit clears stale identity");
+    }
+    std::cout << "Authored replay: 9 identity, result, timing and roster checks passed\n";
     std::cout << scene.pos.size() << " actual starting grains, " << scene.links.size()
               << " native bonds, " << weak << " weakened mortar bonds, " << cargo
               << " cargo grains; CPU contract passed\n";
