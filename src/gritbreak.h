@@ -79,6 +79,8 @@ inline constexpr unsigned isolationMoveLimit(unsigned grains){return grains/10u+
 // behavior and a free-smash start, not an alternate physics simulation.
 struct ArenaContract {
     int enabled=0, percent=24, groups=2, displaced=100, seconds=90;
+    // 0 = no protected group; 1-3 correspond to source groups 0-2.
+    int protectedGroup=0;
     bool operator==(const ArenaContract&)const=default;
 };
 struct ArcadeScore {
@@ -95,6 +97,10 @@ struct ArcadeScore {
     // Per original particle identity: time of first contiguous qualifying sample (-1 = absent).
     std::vector<float> siloRecoverySince;
     ArcadeResult result=ArcadeResult::Active;
+    int protectedIndex()const {return contract.enabled&&contract.protectedGroup>=1&&contract.protectedGroup<=3?contract.protectedGroup-1:-1;}
+    unsigned displacedTargets()const {
+        unsigned n=0;for(unsigned i=0;i<arcadeTargetCount;++i)if(int(i)!=protectedIndex())n+=movedGrains[i];return n;
+    }
     void reset(const Scene&,bool free,bool siloRecovery=false,bool isolationMode=false,const ArenaContract& authored={});
     // The native bit vector is indexed exactly as Scene::links (not spatial order).
     // One link/identity is counted at most once, regardless of repeated observations.

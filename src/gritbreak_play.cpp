@@ -288,8 +288,10 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         auto q=a.point(g.position);
         const auto& c=r.scene.mat[g.material].color;
         const float varied=.87f+.18f*float((g.id*37)%59)/58.f;
-        b.disk(q.x,q.y,std::max(1,int(a.scale()*g.radius+.65f)),
-            {c[0]*varied,c[1]*varied,c[2]*varied},g.source==cargoId);
+        const int protectedGroup=r.arcade.protectedIndex();
+        const bool protectedGrain=r.level==15&&protectedGroup>=0&&g.source==arcadeTargetFirst+unsigned(protectedGroup);
+        const Vec3 colour=protectedGrain?Vec3{.25f*varied,.79f*varied,.43f*varied}:Vec3{c[0]*varied,c[1]*varied,c[2]*varied};
+        b.disk(q.x,q.y,std::max(1,int(a.scale()*g.radius+.65f)),colour,g.source==cargoId);
     }
     const auto ball=a.point(r.driver.position);
     const auto cargo=a.point(r.driver.cargo);
@@ -334,6 +336,12 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         if(r.level==11&&ar.siloRecoveryCleared&&!failed&&!r.paused)
             status=met?L"CONTRACT + SALVAGE CLEARED":ar.freeSmash?L"FREE SMASH / SALVAGE SECURED":L"SALVAGE SECURED / DEMOLISH";
         if(r.salvage.active)status=r.salvage.result==SalvageResult::Cleared?L"SALVAGE CLEARED":r.salvage.result==SalvageResult::Expired?L"SALVAGE TIME UP":r.salvage.result==SalvageResult::Invalid?L"INVALID SALVAGE / RESET":r.paused?L"SALVAGE READY / PAUSED":L"RECOVER STOCK / WITHDRAW";
+        const int protectedGroup=ar.protectedIndex();
+        if(r.level==15&&protectedGroup>=0){
+            if(state==ArcadeResult::Collateral)status=L"GREEN GROUP DAMAGED / RETRY";
+            else if(!met&&!failed&&!r.paused&&!ar.freeSmash)
+                status=L"DEMOLISH TARGETS / PROTECT GREEN GROUP "+std::to_wstring(protectedGroup+1);
+        }
         if(r.level==15&&r.replay.newBest)status+=L" / NEW BEST";
         b.text(20,y+8,status,(met||(r.salvage.active&&r.salvage.result==SalvageResult::Cleared))?RGB(101,230,174):failed?RGB(248,112,87):RGB(240,194,99),20,FW_BOLD);
         const int bx=std::max(w-300,20);
@@ -346,6 +354,10 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         else b.text(20,y+50,L"Target bonds "+std::to_wstring(ar.broken)+L" / "+std::to_wstring(ar.total)+
             (ar.freeSmash?L"":L"  Goal "+std::to_wstring(ar.required))+L"   "+decimal(r.driver.elapsed)+(ar.contract.enabled?L" / "+std::to_wstring(ar.contract.seconds)+L" s":L" s"),RGB(205,221,221),15);
         if(r.level==16)b.text(20,y+73,L"CORE: "+std::to_wstring(ar.brokenBonds[2])+L" / "+std::to_wstring(isolationDamageLimit(ar.totalBonds[2]))+L" bonds; moved "+std::to_wstring(ar.movedGrains[2])+L"/"+std::to_wstring(isolationMoveLimit(ar.targetGrains[2])),RGB(101,230,174),14);
+        else if(r.level==15&&protectedGroup>=0)b.text(20,y+73,L"GREEN "+std::to_wstring(protectedGroup+1)+L": bonds "+
+            std::to_wstring(ar.brokenBonds[protectedGroup])+L"/"+std::to_wstring(isolationDamageLimit(ar.totalBonds[protectedGroup]))+
+            L"; moved "+std::to_wstring(ar.movedGrains[protectedGroup])+L"/"+std::to_wstring(isolationMoveLimit(ar.targetGrains[protectedGroup]))+
+            (ar.freeSmash?L"  (practice)":L"  (loss limits)"),RGB(101,230,174),14);
         else b.text(20,y+73,std::wstring(r.level==14?L"Beam A ":r.level==13?L"Tower ":r.level==11?L"Gate ":r.level==10?L"Bin A ":r.level==9?L"Carrier ":L"Wall 1 ")+std::to_wstring(ar.brokenBonds[0])+
             (r.level==14?L"  /  Beam B ":r.level==13?L"  /  Upper tray ":r.level==11?L"  /  Apron A ":r.level==10?L"  /  Bin B ":r.level==9?L"  /  Tray ":L"  /  2 ")+std::to_wstring(ar.brokenBonds[1])+
             (r.level==14?L"  /  Other ":r.level==13?L"  /  Lower tray ":r.level==11?L"  /  Apron B ":r.level==10?L"  /  Tiles ":r.level==9?L"  /  Trip tiles ":L"  /  3 ")+std::to_wstring(ar.brokenBonds[2])+L"     "+(ar.freeSmash?L"Explore":ar.contract.enabled?L"Hit "+std::to_wstring(ar.contract.groups)+L" targets; move "+std::to_wstring(ar.contract.displaced):L"Hit 2+ targets; move 100 grains"),RGB(135,172,175),14);
@@ -355,7 +367,7 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
             b.text(bx,y+58,L"APRON "+std::to_wstring(r.apronStock)+L" / HELD "+std::to_wstring(ar.siloRecovered)+L"/"+std::to_wstring(siloRecoveryGoal),
                 ar.siloRecoveryCleared?RGB(101,230,174):RGB(205,221,221),14);
         } else if(r.level==16)b.text(bx,y+58,L"FLANKS MOVED "+std::to_wstring(ar.movedGrains[0])+L"/50 & "+std::to_wstring(ar.movedGrains[1])+L"/50",RGB(205,221,221),14);
-        else b.text(bx,y+58,r.level==12?L"STOCK LOAD  "+std::to_wstring(int(r.stockLoad*100))+L"%":L"DISPLACED TARGET   "+std::to_wstring(ar.movedGrains[0]+ar.movedGrains[1]+ar.movedGrains[2]),RGB(205,221,221),14);
+        else b.text(bx,y+58,r.level==12?L"STOCK LOAD  "+std::to_wstring(int(r.stockLoad*100))+L"%":L"DISPLACED TARGET   "+std::to_wstring(ar.displacedTargets()),RGB(205,221,221),14);
         const auto chainText=ar.freeSmash?L"PRACTICE x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain):
             L"CHAIN x"+std::to_wstring(ar.chainLength)+L" BEST "+std::to_wstring(ar.bestChain)+L" +"+std::to_wstring(ar.chainBonus);
         if(r.level==15&&ar.contract.enabled){
@@ -454,7 +466,9 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
     b.text(18,h-82,L"Enter apply (paused)   Esc discard",gold,14);
     b.text(18,h-49,ws(a.status),ink,14);
     // Colour by actual source identity; selected authored bounds are overlaid.
-    auto colour=[](uint32_t source){
+    auto colour=[&](uint32_t source){
+        const auto protectedGroup=a.draft.contract.protectedGroup;
+        if(a.draft.contract.enabled&&protectedGroup>0&&source==arcadeTargetFirst+unsigned(protectedGroup-1))return RGB(81,201,114);
         return source==arcadeStockId?RGB(218,173,91):source==arcadeTargetFirst?RGB(208,108,75):
             source==arcadeTargetFirst+1?RGB(116,186,207):source==arcadeTargetFirst+2?RGB(170,148,214):RGB(85,130,130);
     };

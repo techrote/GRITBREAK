@@ -130,7 +130,7 @@ int main() {
         // v1 remains byte-canonical; v2 contract settings are source-only
         // authoring data and must not modify native geometry or stock.
         ArenaWorkshop rules(author);
-        require(saved.str().starts_with("GRITARENA 1\n")&&rules.fields()==6,"v1 canonical and staged world fields");
+        require(saved.str().starts_with("GRITARENA 1\n")&&rules.fields()==7,"v1 canonical and staged world fields");
         rules.field=1;require(rules.change(1)&&rules.draft.contract.enabled==1,"enable authored timed contract");
         rules.field=2;require(rules.change(-19),"author 5 percent");
         rules.field=3;require(rules.change(1),"author three distinct groups");
@@ -190,6 +190,78 @@ int main() {
         reset();tick(0);require(score.result==ArcadeResult::Active&&score.broken==0&&score.stock==3400&&score.contract==authored,
                 "retry preserves rules and native stock, clears score");
         std::cout<<"Authored contracts v2: exact rule roundtrip, native seed and finite stock, timed positive/negative, practice and reset passed\n";
+        // A third real authored target may instead be designated for protection.
+        auto selective=rebuilt;selective.contract={1,5,2,250,20,3};
+        std::ifstream selectiveFixture("examples/gritbreak/selective-relay-yard.arena");
+        require(bool(selectiveFixture),"shipped playable selective Relay recipe");
+        const auto selectiveExample=readArena(selectiveFixture);
+        require(selectiveExample.contract==ArenaContract{1,1,2,50,20,3},"explicit example contract");
+        const auto selectiveScene=authoredArena(selectiveExample);
+        require(selectiveScene.source==scene.source&&selectiveScene.links.size()==scene.links.size(),
+                "protected role does not change real native geometry or stock");
+        for(size_t i=0;i<scene.pos.size();++i){
+            const auto q=scene.pos[i],r=selectiveScene.pos[i];
+            require(q.x==r.x&&q.y==r.y&&q.z==r.z&&q.w==r.w,"protection never changes initial grain positions");
+        }
+        ArenaWorkshop selectiveWorkshop(selective);
+        selectiveWorkshop.field=6;
+        require(selectiveWorkshop.value(6)==3&&selectiveWorkshop.fieldName(6)==std::string("Protect (0=off,1-3)"),
+                "selectable protected group setting");
+        require(!selectiveWorkshop.change(1)&&selectiveWorkshop.undoCount()==0,"invalid protection cannot corrupt history");
+        require(selectiveWorkshop.change(-1)&&selectiveWorkshop.draft.contract.protectedGroup==2&&
+                selectiveWorkshop.undo()&&selectiveWorkshop.draft.contract.protectedGroup==3&&selectiveWorkshop.redo()&&
+                selectiveWorkshop.draft.contract.protectedGroup==2&&selectiveWorkshop.undo(),"stage and exact reversible protected-role edit");
+        std::ostringstream v3; selectiveWorkshop.exportTo(v3);
+        require(v3.str().starts_with("GRITARENA 3\nseed 73\ncontract 1 5 2 250 20 3\n"),"canonical explicit version-3 file");
+        std::istringstream v3in(v3.str());auto reopenedProtection=readArena(v3in);
+        require(reopenedProtection.contract==selective.contract,"v3 reopens full contract");
+        auto invalidV3=[&](const std::string& line){
+            auto str=v3.str();auto from=str.find("contract ");auto to=str.find('\n',from);
+            str.replace(from,to-from+1,line);std::istringstream input(str);
+            try{(void)readArena(input);return false;}catch(const std::runtime_error&){return true;}
+        };
+        require(invalidV3("contract 1 5 2 250 20 0\n")&&invalidV3("contract 1 5 2 250 20 4\n")&&
+                invalidV3("contract 1 5 2 250 20\n")&&invalidV3("contract 1 5 3 250 20 3\n"),
+                "invalid or impossible protection profile refused");
+        auto absent=selective;for(auto& o:absent.solids)if(o.target==2)o.target=1;
+        refused=false;try{(void)authoredArena(absent);}catch(const std::runtime_error&){refused=true;}
+        require(refused,"missing designated protected group refused");
+        auto unprotect=selective;unprotect.contract.protectedGroup=0;
+        std::ostringstream v2;writeArena(v2,unprotect);
+        require(v2.str().starts_with("GRITARENA 2\nseed 73\ncontract 1 5 2 250 20\n"),
+                "existing no-protection profiles retain canonical version 2");
+        auto selectiveReset=[&](bool free=false){score.reset(scene,free,false,false,selective.contract);sample=seed;std::fill(bits.begin(),bits.end(),0u);};
+        auto moveGroup=[&](unsigned group,unsigned n){
+            for(auto& g:sample)if(n&&g.source==arcadeTargetFirst+group&&!(scene.phase[g.id-1]&kFlagPinned)){
+                g.position.x=seed[g.id-1].position.x+.09f;--n;
+            }
+            require(!n,"enough real group grains");
+        };
+        selectiveReset();
+        require(score.total==score.totalBonds[0]+score.totalBonds[1]&&score.protectedIndex()==2&&
+                score.required==(score.total*5+99)/100,"protected bonds excluded from both numerator and denominator");
+        const auto groupDamage=isolationDamageLimit(score.totalBonds[2]);
+        const auto moveLimit=isolationMoveLimit(score.targetGrains[2]);
+        require(groupDamage>1&&moveLimit>1,"fixture has meaningful physical protected limits");
+        breakN(0,score.required);breakN(2,groupDamage-1);moveGroup(0,250);tick(1);
+        require(score.result==ArcadeResult::Active&&score.broken==score.required&&score.brokenBonds[2]==groupDamage-1,
+                "sub-limit collateral does not qualify a missing demolition group");
+        breakN(1,1);tick(2);
+        require(score.result==ArcadeResult::Cleared&&score.stock==3400,"selective contract clears with protected group below limits");
+        selectiveReset();breakN(0,score.required);breakN(1,1);breakN(2,groupDamage);moveGroup(0,250);tick(1);
+        require(score.result==ArcadeResult::Collateral,"simultaneous clearance and protected bond limit loses");
+        selectiveReset();breakN(0,score.required);breakN(1,1);moveGroup(2,moveLimit);tick(1);
+        require(score.result==ArcadeResult::Collateral&&score.displacedTargets()==0,"protected grain movement cannot earn points and triggers loss");
+        selectiveReset();breakN(0,score.required);breakN(1,1);moveGroup(0,249);moveGroup(2,1);tick(1);
+        require(score.result==ArcadeResult::Active&&score.displacedTargets()==249,"even sub-limit protected movement cannot satisfy demolition displacement");
+        selectiveReset(true);breakN(2,score.totalBonds[2]);moveGroup(2,moveLimit);tick(25);
+        require(score.result==ArcadeResult::Active&&score.broken==0&&score.displacedTargets()==0&&score.chainGroups==0&&score.chainBonus==0,
+                "practice permits learning but protection never earns demolition or chain credit");
+        selectiveReset();tick(0);
+        require(score.result==ArcadeResult::Active&&score.broken==0&&score.stock==3400&&score.protectedIndex()==2,
+                "retry restores original stock and protected role");
+        std::cout<<"Authored selective v3 contracts: native geometry, parsing, undo, positive / collateral / practice controls passed\n";
+
     }
     // Actual workshop edits use the same native scene builder as gameplay.
     ArenaWorkshop workshop(workshopStarter());

@@ -72,11 +72,11 @@ struct ArenaWorkshop {
     explicit ArenaWorkshop(ArenaSpec a):draft(std::move(a)),preview(authoredArena(draft)){}
     size_t rows()const{return 1+draft.solids.size()+draft.stock.size();}
     bool isSolid()const{return row>0&&row<=draft.solids.size();}
-    size_t fields()const{return row==0?6:isSolid()?10:6;}
+    size_t fields()const{return row==0?7:isSolid()?10:6;}
     void selectRow(int d){row=(row+rows()+(d>0?1:rows()-1))%rows();field=0;}
     void selectField(int d){field=(field+fields()+(d>0?1:fields()-1))%fields();}
     static int& contractField(ArenaContract& c,size_t f){
-        int* values[]={&c.enabled,&c.percent,&c.groups,&c.displaced,&c.seconds};
+        int* values[]={&c.enabled,&c.percent,&c.groups,&c.displaced,&c.seconds,&c.protectedGroup};
         return *values[f-1];
     }
     static int& solidField(ArenaSolid& o,size_t f){
@@ -89,7 +89,7 @@ struct ArenaWorkshop {
     const char* fieldName(size_t f)const{
         static const char* solid[]={"Target","Material","Support","Seam %","Centre X (cm)","Centre Y","Centre Z","Width cells","Height cells","Depth cells"};
         static const char* stock[]={"Count","Min X (cm)","Bottom Y","Min Z","Max X","Max Z"};
-        static const char* world[]={"Seed","Custom contract (0/1)","Required fracture %","Distinct groups","Moved grains","Time limit (s)"};
+        static const char* world[]={"Seed","Custom contract (0/1)","Required fracture %","Distinct groups","Moved grains","Time limit (s)","Protect (0=off,1-3)"};
         return row==0?world[f]:isSolid()?solid[f]:stock[f];
     }
     long long value(size_t f)const{
