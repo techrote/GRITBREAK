@@ -991,6 +991,47 @@ int replayWitness(){
     r.selectLevel(15);ok &= r.replay.record(Rig::HeavyRam).finishes==2;
     out<<"qualified "<<ok<<std::endl;return ok?0:125;
 }
+// Hidden CUDA/GDI qualification of the authored selective contract, using ordinary controls.
+int selectiveWitness(){
+    std::ofstream out("selective-witness.txt");
+    if(!out)return 20;
+    std::ifstream input("examples/gritbreak/selective-relay-yard.arena");
+    if(!input)return 27;
+    const auto shipped=readArena(input);
+    if(shipped.contract.protectedGroup!=3)return 27;
+    Run r; Bitmap b(1120,760);
+    bool ok=true;
+    for(unsigned arm=0;arm<3;++arm){
+        auto recipe=shipped;
+        if(arm>0)recipe.contract.percent=20;
+        if(arm==2)recipe.contract.protectedGroup=1;
+        std::stringstream serial;writeArena(serial,recipe);
+        r.custom=readArena(serial);r.selectLevel(15);
+        const auto p=r.arcade.protectedIndex();
+        ok &= p==(arm==2?0:2)&&std::count(r.scene.source.begin(),r.scene.source.end(),arcadeStockId)==3400&&r.scene.pos.size()==13626&&r.scene.links.size()==77301;
+        render(b,r,false,true);ok &= b.save("selective-start"+std::to_string(arm)+".bmp");
+        r.paused=false;
+        // The same ordinary forward input is appropriate for one role configuration
+        // and reckless for the other. Stop on the real timed contract result.
+        for(unsigned t=0;t<1200&&r.playing();++t)r.advance(1.f,0.f,false);
+        const auto& a=r.arcade;
+        out<<"arm "<<arm<<" ticks "<<r.ticks<<" state "<<int(a.result)<<" protected "<<p+1
+           <<" broken "<<a.broken<<"/"<<a.required<<" per-target "<<a.brokenBonds[0]<<","<<a.brokenBonds[1]<<","<<a.brokenBonds[2]
+           <<" moved "<<a.movedGrains[0]<<","<<a.movedGrains[1]<<","<<a.movedGrains[2]
+           <<" limits "<<isolationDamageLimit(a.totalBonds[p])<<","<<isolationMoveLimit(a.targetGrains[p])
+           <<" stock "<<a.stock<<" bad "<<r.sim.stats().badParticles<<std::endl;
+        ok &= r.sim.stats().badParticles==0&&a.stock==3400;
+        const bool collateral=a.brokenBonds[p]>=isolationDamageLimit(a.totalBonds[p])||a.movedGrains[p]>=isolationMoveLimit(a.targetGrains[p]);
+        if(arm<2)ok &= a.result==ArcadeResult::Cleared&&!collateral&&a.brokenBonds[0]>0&&a.brokenBonds[1]>0;
+        if(arm==1)ok &= a.brokenBonds[0]>=chainThreshold(a.totalBonds[0])&&a.brokenBonds[1]>=chainThreshold(a.totalBonds[1])&&a.movedGrains[0]>=50&&a.movedGrains[1]>=50;
+        if(arm==2)ok &= a.result==ArcadeResult::Collateral&&collateral;
+        render(b,r,false,true);ok &= b.save("selective-end"+std::to_string(arm)+".bmp");
+        r.retry();
+        ok &= r.paused&&r.arcade.result==ArcadeResult::Active&&std::count(r.scene.source.begin(),r.scene.source.end(),arcadeStockId)==3400&&r.arcade.protectedIndex()==p&&r.arcade.broken==0;
+    }
+    out<<"qualified "<<ok<<std::endl;return ok?0:27;
+}
+
 int arenaWitness(const std::filesystem::path& path){
     std::ofstream out("arena-witness.txt");
     if(!out)return 20;
@@ -1569,6 +1610,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--tail-witness")return tailWitness();
     if(std::wstring(args)==L"--lift-witness")return liftWitness();
     if(std::wstring(args)==L"--replay-witness")return replayWitness();
+    if(std::wstring(args)==L"--selective-witness")return selectiveWitness();
     if(std::wstring(args).rfind(L"--arena-witness ",0)==0){
         auto path=std::wstring(args).substr(16);
         if(path.size()>=2&&path.front()==L'"'&&path.back()==L'"')path=path.substr(1,path.size()-2);
