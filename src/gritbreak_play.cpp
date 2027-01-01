@@ -465,7 +465,7 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L
     b.text(18,h-174,L"W/X A/D Q/E move   G group",muted,14);
     b.text(18,h-151,L"Up/Down object   Left/Right field",muted,14);
     b.text(18,h-128,L"+/- edit / Shift x5   I/O insert / F clone",muted,14);
-    b.text(18,h-105,L"R rotate   Del remove   S save   L load",muted,14);
+    b.text(18,h-105,a.groupMoving()?L"R/Shift+R turn   Del   S save   L load":L"R rotate   Del remove   S save   L load",muted,14);
     b.text(18,h-82,L"Enter apply (paused)   Esc discard",gold,14);
     b.text(18,h-49,ws(a.status),ink,14);
     // Colour by actual source identity; selected authored bounds are overlaid.
@@ -546,7 +546,7 @@ struct Window {
         if(k=='E')a.nudge(0,delta,0);
         if(k=='F')a.duplicate();
         if(k=='G')a.toggleGroupMove();
-        if(k=='R')a.quarterTurn();
+        if(k=='R')a.quarterTurn(delta==5);
         if(k==VK_DELETE)a.remove();
         if(k=='Z')a.undo();
         if(k=='Y')a.redo();

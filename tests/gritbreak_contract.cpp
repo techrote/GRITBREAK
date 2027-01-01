@@ -387,6 +387,100 @@ int main() {
         require(group.movementRows()==std::vector<size_t>{last+1},"stock remains single parcel");
         std::cout<<"Workshop target-group move: native grain positions, identity, atomic refusal, ghost, undo/redo and reopen passed\n";
     }
+    // Rotating a selected multi-section group is one real lattice rebuild.
+    {
+        auto spec=workshopStarter();
+        spec.contract={1,1,2,50,20,3};
+        spec.solids[0]={0,1,1,65,30,80,-3,4,5,8};
+        spec.solids.push_back({0,2,0,80,47,82,1,5,4,3});
+        const auto last=spec.solids.size();
+        ArenaWorkshop turn(spec);turn.row=1;turn.field=5;
+        const auto before=turn.preview;
+        require(turn.toggleGroupMove()&&turn.movementRows()==std::vector<size_t>{1,last},"group turn selects all matching solids");
+        require(turn.quarterTurn()&&turn.undoCount()==1&&turn.row==1&&turn.field==5,"group turn is one history entry around active pivot");
+        const auto& a=turn.draft.solids[0];const auto& b=turn.draft.solids[last-1];
+        require(a.x==30&&a.y==80&&a.z==-3&&a.nx==8&&a.nz==4&&
+                b.x==26&&b.y==82&&b.z==14&&b.nx==3&&b.nz==5,"pivot and separated member have exact quarter-turned centres and footprint");
+        require(a.support==1&&a.seam==65&&b.support==0&&b.seam==80&&
+                a.material==1&&b.material==2&&turn.draft.contract==spec.contract,
+                "group turn preserves heterogeneous vertical support, material, seam and contract settings");
+        const auto rotated=turn.preview;
+        require(rotated.pos.size()==before.pos.size()&&rotated.source==before.source&&
+                rotated.phase==before.phase&&rotated.links.size()==before.links.size(),
+                "group turn keeps actual source stock, phases and bond count");
+        // Check every rotated lattice cell against the independent 90-degree
+        // point transform; non-group positions remain bit-identical.
+        size_t offset=0;
+        for(size_t n=0;n<spec.solids.size();++n){
+            const auto o=spec.solids[n];
+            const size_t cells=o.nx*o.ny*o.nz;
+            if(o.target==0){
+                for(int y=0;y<o.ny;++y)for(int z=0;z<o.nz;++z)for(int x=0;x<o.nx;++x){
+                    const auto old=before.pos[offset+(y*o.nz+z)*o.nx+x];
+                    const auto q=rotated.pos[offset+(y*o.nx+x)*o.nz+(o.nz-1-z)];
+                    require(std::abs(q.x-(.30f-(old.z+.03f)))<1e-5f&&
+                            std::abs(q.z-(-.03f+(old.x-.30f)))<1e-5f&&q.y==old.y&&q.w==old.w,
+                            "rotated native cell positions follow the exact geometrical turn");
+                }
+            }else for(size_t i=offset;i<offset+cells;++i){
+                const auto p=before.pos[i],q=rotated.pos[i];
+                require(q.x==p.x&&q.y==p.y&&q.z==p.z&&q.w==p.w,"unselected solid is bit-identical");
+            }
+            offset+=cells;
+        }
+        for(size_t i=offset;i<before.pos.size();++i){
+            const auto p=before.pos[i],q=rotated.pos[i];
+            require(q.x==p.x&&q.y==p.y&&q.z==p.z&&q.w==p.w&&before.source[i]==arcadeStockId,
+                    "every original loose-stock grain is unaffected");
+        }
+        std::ostringstream saved;turn.exportTo(saved);
+        std::istringstream reopened(saved.str());
+        require(identicalScene(authoredArena(readArena(reopened)),rotated),"rotated v3 recipe reopens exactly");
+        require(turn.undo()&&identicalScene(turn.preview,before)&&turn.row==1&&turn.field==5&&
+                turn.redo()&&identicalScene(turn.preview,rotated),"exact group turn undo and redo");
+        require(turn.quarterTurn(true)&&identicalScene(turn.preview,before),"inverse group turn restores original native lattice");
+        for(int n=0;n<4;++n)require(turn.quarterTurn(),"complete rotation has four legal steps");
+        require(identicalScene(turn.preview,before),"four quarter turns restore exact native seed");
+        // One independently harmless pivot turn versus collision in another member.
+        auto blocked=spec;blocked.solids.push_back({1,2,0,100,26,82,14,2,3,2});
+        ArenaWorkshop collision(blocked);collision.row=1;
+        const auto blockedBefore=collision.preview;
+        require(collision.quarterTurn()&&collision.undo(),"single-object turn is clear in matched obstruction case");
+        require(collision.toggleGroupMove()&&!collision.quarterTurn()&&collision.status.find("overlapping")!=std::string::npos&&
+                identicalScene(collision.preview,blockedBefore)&&!collision.undoCount()&&collision.redoCount()==1,
+                "another member's collision rejects entire turn and preserves history");
+        auto shoulder=spec;shoulder.solids[last-1].support=3;shoulder.solids[last-1].nz=6;
+        ArenaWorkshop unsupported(shoulder);unsupported.row=1;
+        const auto shoulderBefore=unsupported.preview;
+        require(unsupported.toggleGroupMove()&&!unsupported.quarterTurn()&&
+                unsupported.status.find("Z-shoulder")!=std::string::npos&&
+                identicalScene(unsupported.preview,shoulderBefore)&&!unsupported.undoCount(),
+                "directional Z shoulder cannot be silently reoriented by group turn");
+        // Owner-facing recipe exercises a substantially larger grounded
+        // construction, with both finite stock parcels and a protected core.
+        std::ifstream fixture("examples/gritbreak/switchyard.arena");
+        require(bool(fixture),"Switchyard authored recipe available");
+        ArenaWorkshop switchyard(readArena(fixture));switchyard.row=1;
+        const auto grounded=switchyard.preview;
+        const auto targets=switchyard.draft.contract;
+        require(switchyard.groupMoving()==false&&switchyard.toggleGroupMove()&&
+                switchyard.movementRows()==std::vector<size_t>{1,2},"Switchyard starts with two independent sections in one target tag");
+        for(int n=0;n<4;++n){
+            require(switchyard.quarterTurn(),"Switchyard admits every orientation around the first member");
+            const auto& rebuilt=switchyard.preview;
+            require(rebuilt.pos.size()==grounded.pos.size()&&rebuilt.source==grounded.source&&
+                    rebuilt.links.size()==grounded.links.size()&&switchyard.draft.contract==targets,
+                    "grounded turn preserves native counts and authored challenge");
+            require(std::count(rebuilt.source.begin(),rebuilt.source.end(),arcadeStockId)==4200,
+                    "Switchyard retains both original stock parcels");
+            std::ostringstream save;switchyard.exportTo(save);
+            std::istringstream load(save.str());
+            require(identicalScene(authoredArena(readArena(load)),rebuilt),"each Switchyard orientation saves and reopens exactly");
+        }
+        require(identicalScene(switchyard.preview,grounded),"grounded four-turn sequence restores exact native seed");
+        std::cout<<"Workshop target-group quarter turns: native lattice, inverse, collision/shoulder refusals and v3 reopening passed; Switchyard "
+                 <<grounded.pos.size()<<" grains, "<<grounded.links.size()<<" links, 4200 stock in all four orientations\n";
+    }
     // Whole-object transforms are atomic descriptor edits, not live state edits.
     ArenaWorkshop transforms(workshopStarter());
     transforms.row=1;transforms.field=4;
