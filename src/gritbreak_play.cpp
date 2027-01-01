@@ -344,17 +344,34 @@ struct WorkshopLayout {
         const float v=panel?1.f-yz/bayMax.y:(yz-bayMin.z)/(bayMax.z-bayMin.z);
         return {left+8+int(u*(cw-16)),top(panel)+26+int(v*(ph-34))};
     }
+    struct Pointer {bool front;float x,yz;};
+    std::optional<Pointer> pointer(int px,int py)const{
+        for(int panel=0;panel<2;++panel){
+            const int dx=px-left-8,dy=py-top(panel)-26;
+            if(cw<=16||ph<=34||dx<0||dx>cw-16||dy<0||dy>ph-34)continue;
+            const float u=float(dx)/(cw-16),v=float(dy)/(ph-34);
+            return Pointer{panel!=0,bayMin.x+u*(bayMax.x-bayMin.x),panel?(1.f-v)*bayMax.y:bayMin.z+v*(bayMax.z-bayMin.z)};
+        }
+        return std::nullopt;
+    }
+    bool press(ArenaWorkshop& a,int px,int py)const{
+        if(auto p=pointer(px,py))return a.beginDrag(p->front,p->x,p->yz);
+        click(a,px,py);return false;
+    }
+    bool move(ArenaWorkshop& a,int px,int py)const{
+        if(auto p=pointer(px,py))return a.dragTo(p->front,p->x,p->yz);
+        return false;
+    }
+    bool release(ArenaWorkshop& a,int px,int py)const{
+        if(auto p=pointer(px,py))return a.finishDrag(p->front,p->x,p->yz);
+        a.cancelDrag();return false;
+    }
     bool click(ArenaWorkshop& a,int px,int py)const{
         if(px>=12&&px<345&&py>=131){
             const int f=(py-131)/fieldStep();
             if(f<int(a.fields())){a.field=size_t(f);return true;}
         }
-        for(int panel=0;panel<2;++panel){
-            const int dx=px-left-8,dy=py-top(panel)-26;
-            if(cw<=16||ph<=34||dx<0||dx>cw-16||dy<0||dy>ph-34)continue;
-            const float u=float(dx)/(cw-16),v=float(dy)/(ph-34);
-            return a.selectAt(panel!=0,bayMin.x+u*(bayMax.x-bayMin.x),panel?(1.f-v)*bayMax.y:bayMin.z+v*(bayMax.z-bayMin.z));
-        }
+        if(auto p=pointer(px,py))return a.selectAt(p->front,p->x,p->yz);
         return false;
     }
 };
@@ -363,7 +380,7 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a){
     const auto gold=RGB(242,194,118),muted=RGB(153,181,182),ink=RGB(226,235,232);
     b.clear(RGB(14,19,23));
     b.text(18,12,L"ARENA WORKSHOP",gold,25,FW_BOLD);
-    b.text(18,44,L"Click bounds to select / cycle overlaps",muted);
+    b.text(18,44,L"Click to cycle / drag to arrange",muted);
     b.text(left,38,L"Z undo "+std::to_wstring(a.undoCount())+L"   Y redo "+std::to_wstring(a.redoCount()),gold,14);
     auto ws=[](const std::string& str){return std::wstring(str.begin(),str.end());};
     b.text(18,78,L"Object "+std::to_wstring(a.row+1)+L" / "+std::to_wstring(a.rows()),ink,18,FW_BOLD);
@@ -400,13 +417,19 @@ void renderWorkshop(Bitmap& b,const ArenaWorkshop& a){
             const auto pixel=(uint32_t(GetRValue(c))<<16)|(uint32_t(GetGValue(c))<<8)|GetBValue(c);
             if(x>=0&&x+1<w&&y>=0&&y+1<h){b.px[size_t(y)*w+x]=pixel;b.px[size_t(y)*w+x+1]=pixel;b.px[size_t(y+1)*w+x]=pixel;b.px[size_t(y+1)*w+x+1]=pixel;}
         }
-        if(a.row){
-            const auto bounds=a.bounds(a.row);
+        auto outline=[&](ArenaWorkshop::Bounds bounds,COLORREF colour,int thickness){
             const float v0=panel?bounds.y0:bounds.z0,v1=panel?bounds.y1:bounds.z1;
+            // Clip the proposed extent to the display pane, not to authored geometry.
+            const int saved=SaveDC(b.dc);
+            IntersectClipRect(b.dc,left+8,top+26,left+cw-8,top+ph-8);
             const auto p0=layout.point(panel,bounds.x0,v0),p1=layout.point(panel,bounds.x1,v0),
                        p2=layout.point(panel,bounds.x1,v1),p3=layout.point(panel,bounds.x0,v1);
-            b.line(p0,p1,gold,2);b.line(p1,p2,gold,2);b.line(p2,p3,gold,2);b.line(p3,p0,gold,2);
-        }
+            b.line(p0,p1,colour,thickness);b.line(p1,p2,colour,thickness);
+            b.line(p2,p3,colour,thickness);b.line(p3,p0,colour,thickness);
+            if(saved)RestoreDC(b.dc,saved);
+        };
+        if(a.row)outline(a.bounds(a.row),gold,2);
+        if(a.drag&&(a.drag->dx||a.drag->dy||a.drag->dz))outline(a.dragBounds(),RGB(119,235,231),3);
     }
     b.text(left,14,std::to_wstring(a.preview.pos.size())+L" grains / "+std::to_wstring(a.preview.links.size())+L" links",ink,17,FW_BOLD);
 }
@@ -421,6 +444,7 @@ struct Window {
     void workshopKey(WPARAM k){
         if(!workshop)return;
         auto& a=*workshop;
+        if(a.drag){a.cancelDrag();if(k==VK_ESCAPE)return;}
         if(k==VK_ESCAPE||k=='T'){workshop.reset();release();return;}
         if(k==VK_RETURN){run.custom=a.draft;run.selectLevel(15);workshop.reset();release();top=false;return;}
         if(k==VK_UP)a.selectRow(-1);
@@ -597,6 +621,48 @@ int workshopPickWitness(){
            <<" links "<<v.run.scene.links.size()<<" stock "<<initialStock<<" preserved through six actual CUDA steps and reset; bad identities 0\n";
     return receipt?0:112;
 }
+int workshopDragWitness(){
+    Window v;v.run.selectLevel(4);v.openWorkshop();
+    auto& a=*v.workshop;const WorkshopLayout layout(1120,760);
+    const auto initial=a.preview.pos.size();const auto oldStock=a.draft.stock[1];
+    const auto p=layout.point(0,.72f,0.f),q=layout.point(0,.77f,.04f);
+    if(!layout.press(a,p.x,p.y)||a.row!=6||!a.drag)return 201;
+    layout.move(a,q.x,q.y);
+    if(a.undoCount()||a.draft.stock[1].x!=oldStock.x||a.preview.pos.size()!=initial)return 202;
+    const auto offset=*a.drag;
+    if(offset.dx<4||offset.dx>6||offset.dz<3||offset.dz>5||offset.dy!=0)return 203;
+    Bitmap b(1120,760);renderWorkshop(b,a);if(!b.save("workshop-drag-preview.bmp"))return 204;
+    if(!layout.release(a,q.x,q.y)||a.drag||a.undoCount()!=1)return 205;
+    auto stock=a.draft.stock[1];
+    if(stock.count!=oldStock.count||stock.x!=oldStock.x+offset.dx||stock.hiX!=oldStock.hiX+offset.dx||
+       stock.z!=oldStock.z+offset.dz||stock.hiZ!=oldStock.hiZ+offset.dz||a.preview.pos.size()!=initial)return 206;
+    if(!a.undo()||a.draft.stock[1].x!=oldStock.x||a.redoCount()!=1)return 207;
+    const auto front=layout.point(1,.40f,.26f),up=layout.point(1,.40f,.40f);
+    if(!layout.press(a,front.x,front.y)||a.row!=2)return 208;
+    layout.move(a,up.x,up.y);v.workshopKey(VK_ESCAPE);
+    if(!v.workshop||a.drag||a.redoCount()!=1||a.undoCount())return 209;
+    if(!a.redo()||a.draft.stock[1].x!=stock.x)return 210;
+    // Release outside the original pane must not apply or create history.
+    const auto fresh=layout.point(0,.77f,.04f);
+    if(!layout.press(a,fresh.x,fresh.y)||layout.release(a,15,15)||a.drag||a.undoCount()!=1)return 211;
+    renderWorkshop(b,a);if(!b.save("workshop-drag-applied.bmp"))return 212;
+    v.workshopKey(VK_RETURN);
+    if(v.workshop||v.run.level!=15||!v.run.paused||v.run.scene.pos.size()!=initial)return 213;
+    v.run.paused=false;for(int t=0;t<6;++t)v.run.advance(0,0,true);
+    size_t count=0;std::vector<bool> seen(initial+1,false);
+    for(const auto& g:v.run.sample){
+        if(!g.id||g.id>initial||seen[g.id]||v.run.scene.source[g.id-1]!=g.source||
+           !std::isfinite(g.position.x)||!std::isfinite(g.position.y)||!std::isfinite(g.position.z))return 214;
+        seen[g.id]=true;count+=g.source==arcadeStockId;
+    }
+    if(v.run.ticks!=6||v.run.sample.size()!=initial||count!=3400||v.run.arcade.stock!=3400)return 215;
+    std::ofstream receipt("workshop-drag-witness.txt");
+    receipt<<"Native pointer helper drag: dx "<<offset.dx<<" cm dz "<<offset.dz
+           <<" cm; ghost held descriptor and preview until release, one undo, cancel and redo preserved; "
+           <<initial<<" grains / "<<v.run.scene.links.size()<<" links, "
+           <<count<<" original stock preserved six CUDA steps, bad identities 0\n";
+    return receipt?0:216;
+}
 LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(wnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
     auto* v=reinterpret_cast<Window*>(GetWindowLongPtrW(wnd,GWLP_USERDATA));
@@ -612,13 +678,39 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
         case WM_LBUTTONDOWN:
             if(v->workshop){
                 RECT rc{};GetClientRect(wnd,&rc);
-                WorkshopLayout(rc.right,rc.bottom).click(*v->workshop,int(short(LOWORD(lp))),int(short(HIWORD(lp))));
+                if(WorkshopLayout(rc.right,rc.bottom).press(*v->workshop,int(short(LOWORD(lp))),int(short(HIWORD(lp)))))SetCapture(wnd);
                 InvalidateRect(wnd,nullptr,FALSE);return 0;
+            }
+            break;
+        case WM_MOUSEMOVE:
+            if(v->workshop&&v->workshop->drag){
+                RECT rc{};GetClientRect(wnd,&rc);
+                WorkshopLayout(rc.right,rc.bottom).move(*v->workshop,int(short(LOWORD(lp))),int(short(HIWORD(lp))));
+                InvalidateRect(wnd,nullptr,FALSE);return 0;
+            }
+            break;
+        case WM_LBUTTONUP:
+            if(v->workshop&&v->workshop->drag){
+                RECT rc{};GetClientRect(wnd,&rc);
+                WorkshopLayout(rc.right,rc.bottom).release(*v->workshop,int(short(LOWORD(lp))),int(short(HIWORD(lp))));
+                if(GetCapture()==wnd)ReleaseCapture();
+                InvalidateRect(wnd,nullptr,FALSE);return 0;
+            }
+            break;
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+        case WM_SIZE:
+            if(v->workshop&&v->workshop->drag){
+                v->workshop->cancelDrag();
+                if(GetCapture()==wnd)ReleaseCapture();
+                InvalidateRect(wnd,nullptr,FALSE);
             }
             break;
         case WM_TIMER:v->update();InvalidateRect(wnd,nullptr,FALSE);return 0;
         case WM_KEYDOWN:
-            if(v->workshop){if(!(lp&(1LL<<30)))v->workshopKey(wp);InvalidateRect(wnd,nullptr,FALSE);return 0;}
+            if(v->workshop){if(!(lp&(1LL<<30)))v->workshopKey(wp);
+                if((!v->workshop||!v->workshop->drag)&&GetCapture()==wnd)ReleaseCapture();
+                InvalidateRect(wnd,nullptr,FALSE);return 0;}
             if(wp=='T'&&!(lp&(1LL<<30))){v->openWorkshop();InvalidateRect(wnd,nullptr,FALSE);return 0;}
             v->key(wp,true);
             if(!(lp&(1LL<<30))){
@@ -635,7 +727,10 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(wp==VK_ESCAPE)DestroyWindow(wnd);
             }return 0;
         case WM_KEYUP:v->key(wp,false);return 0;
-        case WM_KILLFOCUS:v->release();v->run.paused=true;return 0;
+        case WM_KILLFOCUS:
+            if(v->workshop)v->workshop->cancelDrag();
+            if(GetCapture()==wnd)ReleaseCapture();
+            v->release();v->run.paused=true;return 0;
         case WM_DESTROY:KillTimer(wnd,1);PostQuitMessage(0);return 0;
         }
     }catch(const std::exception& e){MessageBoxA(wnd,e.what(),"GRITBREAK error",MB_OK|MB_ICONERROR);DestroyWindow(wnd);return 0;}
@@ -1234,6 +1329,7 @@ int witness(){
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
     if(std::wstring(args)==L"--workshop-witness")return workshopWitness();
     if(std::wstring(args)==L"--workshop-pick-witness")return workshopPickWitness();
+    if(std::wstring(args)==L"--workshop-drag-witness")return workshopDragWitness();
     if(std::wstring(args)==L"--press-witness")return pressWitness();
     if(std::wstring(args)==L"--bank-witness")return bankWitness();
     if(std::wstring(args)==L"--cantilever-witness")return cantileverWitness();if(std::wstring(args)==L"--silo-witness")return siloWitness();

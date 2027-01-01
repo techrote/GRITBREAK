@@ -205,6 +205,46 @@ int main() {
     require(!refused.quarterTurn()&&!refused.undoCount(),"half-centimetre centre shift refused");
     std::cout<<"Workshop orthographic picking and footprint rotations passed\n";
     }
+    {
+    ArenaWorkshop drag(workshopStarter());
+    const auto initial=drag.preview;
+    const auto before=drag.draft.stock[1];
+    auto sameStock=[&](const ArenaStock& a,const ArenaStock& b){
+        return a.count==b.count&&a.x==b.x&&a.y==b.y&&a.z==b.z&&a.hiX==b.hiX&&a.hiZ==b.hiZ;
+    };
+    require(drag.beginDrag(false,.72f,0.f)&&drag.row==6,"stock drag selects authored parcel");
+    require(drag.dragTo(false,.74f,.02f)&&drag.dragTo(false,.77f,.04f)&&
+        sameStock(drag.draft.stock[1],before)&&identicalScene(drag.preview,initial)&&drag.undoCount()==0,
+        "mouse moves are preview only with no native build/history");
+    const auto ghost=drag.dragBounds();
+    require(std::abs(ghost.x0-(before.x+5)*.01f)<.0001f&&std::abs(ghost.z0-(before.z+4)*.01f)<.0001f,
+        "both-view ghost uses centimetre translation");
+    require(drag.finishDrag(false,.77f,.04f)&&drag.undoCount()==1&&!drag.drag&&
+        drag.draft.stock[1].x==before.x+5&&drag.draft.stock[1].z==before.z+4&&
+        drag.draft.stock[1].hiX==before.hiX+5&&drag.draft.stock[1].hiZ==before.hiZ+4&&
+        drag.draft.stock[1].count==before.count&&drag.preview.pos.size()==initial.pos.size(),
+        "release applies one real validated full parcel translation");
+    const auto moved=drag.preview;const auto movedStock=drag.draft.stock[1];
+    require(drag.undo()&&identicalScene(drag.preview,initial)&&drag.redoCount()==1,"one undo restores exact scene");
+    require(drag.beginDrag(false,.72f,0.f)&&drag.finishDrag(false,.72f,0.f)&&drag.redoCount()==1&&
+        !drag.undoCount(),"ordinary click preserves redo");
+    require(drag.beginDrag(true,.40f,.26f)&&drag.dragTo(true,.40f,.36f),
+        "front drag selects wall and proposes vertical move");
+    drag.cancelDrag();
+    require(!drag.drag&&identicalScene(drag.preview,initial)&&drag.redoCount()==1,"cancellation retains redo and native geometry");
+    require(drag.beginDrag(false,.72f,0.f)&&!drag.finishDrag(true,.72f,0.f)&&drag.redoCount()==1,
+        "cross-pane release cancels rather than remapping axes");
+    require(drag.beginDrag(false,.72f,0.f)&&!drag.finishDrag(false,1.9f,0.f)&&
+        identicalScene(drag.preview,initial)&&drag.redoCount()==1&&!drag.undoCount(),
+        "out-of-bounds drag refuses without consuming redo or changing geometry");
+    require(drag.redo()&&identicalScene(drag.preview,moved)&&sameStock(drag.draft.stock[1],movedStock),
+        "redo deterministically restores dragged stock");
+    require(drag.beginDrag(true,.40f,.26f)&&drag.finishDrag(true,.40f,.36f)&&
+        drag.draft.solids[1].y==workshopStarter().solids[1].y+10&&drag.undoCount()==2,
+        "front-height drag raises actual solid with one transaction");
+    require(drag.undo()&&identicalScene(drag.preview,moved),"front drag undo native identity");
+    std::cout<<"Workshop transactional pointer drag: preview, full finite stock and height, one edit, cancellation and refusal passed\n";
+    }
     auto rejected=[](std::string str){try{std::istringstream in(str);readArena(in);return false;}catch(const std::runtime_error&){return true;}};
     require(rejected(saved.str()+"solid 0 1 1 65 2 2 2 2 2 2\n"),"post-end records rejected");
     require(rejected("GRITARENA 2\nseed 73\nend\n"),"unsupported schema rejected");

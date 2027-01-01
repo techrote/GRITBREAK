@@ -70,3 +70,7 @@ In **B / Silo Spill**, breach the retaining gate, move original stock onto the g
 ### Direct workshop arrangement
 
 Click on a solid or parcel in either the Plan/Depth or Front/Height panel to select its authored projection. When two or more authored bounds overlap in that view, repeated clicks cycle through those objects; the other view can separate them. Click a field in the left inspector to select it for +/- edits. **R** swaps the selected object's X and Z footprint dimensions (a quarter-turn on the integer-centimetre authoring grid); in play, R still resets. Invalid placement or nonrepresentable stock centres leave the staged geometry and history intact. Solid role/material/support/seam settings and finite stock counts are retained; the scene builder regenerates the authored lattice and local support/seam rules rather than rotating an already simulated body. Z/Y reverses or reapplies valid staged turns. No live simulation is moved until Enter applies the staged start.
+
+### Direct transactional pointer drag
+
+Click and drag selected bounds in the Plan/Depth panel to move X/Z, or Front/Height to move X/Y. A cyan outline previews the integer-centimetre translation in both views; the original particles stay put until release. One validated release creates one undoable edit. An out-of-bounds/overlapping placement, release outside the original panel, Escape, focus loss or lost pointer capture cancels without changing the prior arena or history.

@@ -3,6 +3,8 @@
 #include "gritbreak.h"
 #include <algorithm>
 #include <deque>
+#include <cmath>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -91,6 +93,40 @@ struct ArenaWorkshop {
         field=0;
         status=candidates.size()>1?"Overlapping bounds: click again to cycle":"Selected object";
         return true;
+    }
+    // One pointer gesture previews a descriptor translation; validation and
+    // history happen only on release, never on a mouse-move event.
+    struct Drag {size_t row; bool front; float originX,originYZ; int dx=0,dy=0,dz=0;};
+    std::optional<Drag> drag;
+    bool beginDrag(bool front,float x,float yz){
+        drag.reset();
+        if(!std::isfinite(x)||!std::isfinite(yz)||!selectAt(front,x,yz))return false;
+        drag=Drag{row,front,x,yz};
+        return true;
+    }
+    void cancelDrag(){
+        if(drag){drag.reset();status="Pointer move canceled";}
+    }
+    bool dragTo(bool front,float x,float yz){
+        if(!drag||drag->front!=front||drag->row!=row||!std::isfinite(x)||!std::isfinite(yz))return false;
+        const double dx=(double(x)-drag->originX)*100.,d=(double(yz)-drag->originYZ)*100.;
+        if(std::abs(dx)>300.5||std::abs(d)>300.5)return false;
+        drag->dx=int(std::lround(dx));drag->dy=front?int(std::lround(d)):0;
+        drag->dz=front?0:int(std::lround(d));
+        if(drag->dx||drag->dy||drag->dz)status="Release pointer to validate placement";
+        return true;
+    }
+    Bounds dragBounds()const{
+        auto b=bounds(drag->row);
+        const float dx=drag->dx*.01f,dy=drag->dy*.01f,dz=drag->dz*.01f;
+        b.x0+=dx;b.x1+=dx;b.y0+=dy;b.y1+=dy;b.z0+=dz;b.z1+=dz;
+        return b;
+    }
+    bool finishDrag(bool front,float x,float yz){
+        if(!dragTo(front,x,yz)){cancelDrag();return false;}
+        const auto move=*drag;drag.reset();
+        if(!move.dx&&!move.dy&&!move.dz)return true;
+        return nudge(move.dx,move.dy,move.dz);
     }
     // Rotate the authored footprint in 90-degree increments about its centre.
     // Preserve counts and source role; reject geometry outside the native bounds
