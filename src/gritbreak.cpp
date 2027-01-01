@@ -115,9 +115,9 @@ void Driver::observe(std::span<const ParticleSample> grains, float dt, uint32_t 
     else if (elapsed >= deadline) result=Result::Expired;
 }
 
-void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery) {
+void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery,bool isolationMode,const ArenaContract& authored) {
     *this=ArcadeScore{};
-    freeSmash=free;
+    freeSmash=free;isolation=isolationMode;contract=authored;
     siloRecoveryEnabled=siloRecovery;
     if(siloRecoveryEnabled)siloRecoverySince.assign(scene.pos.size(),-1.f);
     for(size_t i=0;i<scene.source.size();++i){
@@ -133,13 +133,14 @@ void ArcadeScore::reset(const Scene& scene,bool free,bool siloRecovery) {
             ++totalBonds[tag-arcadeTargetFirst];++total;
         }
     }
-    required=(total*arcadeTargetPercent+99)/100;
+    required=isolation?chainThreshold(totalBonds[0])+chainThreshold(totalBonds[1]):(total*unsigned(contract.enabled?contract.percent:arcadeTargetPercent)+99)/100;
 }
 void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sample,
                           std::span<const uint32_t> bits,float elapsed) {
     if(result!=ArcadeResult::Active)return;
     if(bits.size()!=(scene.links.size()+31)/32||sample.size()!=scene.pos.size()||!required||
-       !std::isfinite(elapsed)||elapsed<lastObservation){
+       !std::isfinite(elapsed)||elapsed<lastObservation||
+       (isolation&&(!totalBonds[0]||!totalBonds[1]||!totalBonds[2]||!targetGrains[2]))){
         result=ArcadeResult::Invalid;return;
     }
     std::vector<uint8_t> seen(scene.pos.size());
@@ -180,6 +181,7 @@ void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sam
     // of old observations from creating credit. No dependence on sample order.
     if(chainLength&&elapsed-lastChainTime>arcadeChainWindow)chainLength=0;
     for(unsigned i=0;i<arcadeTargetCount;++i){
+        if(isolation&&i==2)continue; // protected core cannot earn bonus
         const unsigned bit=1u<<i;
         if(!totalBonds[i]||(chainGroups&bit)||damaged[i]<chainThreshold(totalBonds[i]))continue;
         chainGroups|=bit;
@@ -215,11 +217,20 @@ void ArcadeScore::observe(const Scene& scene,std::span<const ParticleSample> sam
     }
     lastObservation=elapsed;
     movedGrains=moved;brokenBonds=damaged;broken=count;moving=active;stock=loose;
-    if(!freeSmash){
+    if(!freeSmash&&isolation){
+        // Fail first if one observation both clears the flanks and damages the core.
+        if(damaged[2]>=isolationDamageLimit(totalBonds[2])||
+           moved[2]>=isolationMoveLimit(targetGrains[2]))result=ArcadeResult::Collateral;
+        else if(elapsed>=isolationDuration)result=ArcadeResult::Expired;
+        else if(damaged[0]>=chainThreshold(totalBonds[0])&&damaged[1]>=chainThreshold(totalBonds[1])&&
+                moved[0]>=isolationMovedEach&&moved[1]>=isolationMovedEach)result=ArcadeResult::Cleared;
+    }else if(!freeSmash){
         const auto displaced=moved[0]+moved[1]+moved[2];
         const unsigned engaged=(damaged[0]>0)+(damaged[1]>0)+(damaged[2]>0);
-        if(broken>=required&&engaged>=2&&displaced>=100)result=ArcadeResult::Cleared;
-        else if(elapsed>=arcadeDuration)result=ArcadeResult::Expired;
+        if(contract.enabled&&elapsed>=float(contract.seconds))result=ArcadeResult::Expired;
+        else if(broken>=required&&engaged>=unsigned(contract.enabled?contract.groups:2)&&
+                displaced>=unsigned(contract.enabled?contract.displaced:100))result=ArcadeResult::Cleared;
+        else if(!contract.enabled&&elapsed>=arcadeDuration)result=ArcadeResult::Expired;
     }
 }
 }
