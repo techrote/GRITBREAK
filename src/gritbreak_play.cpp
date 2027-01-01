@@ -440,12 +440,38 @@ struct WorkshopLayout {
         return false;
     }
 };
+void renderWorkshopContractBudget(Bitmap& b,const WorkshopContractBudget& a){
+    const auto gold=RGB(242,194,118),muted=RGB(153,181,182),ink=RGB(226,235,232),green=RGB(81,201,114);
+    b.clear(RGB(14,19,23));
+    b.text(20,16,L"WORKSHOP / CONTRACT BUDGET",gold,25,FW_BOLD);
+    b.text(20,50,a.custom?L"Custom timed contract / staged native starting census":L"Standard timed rules / this authored start defaults to free smash",muted,16);
+    b.text(20,83,L"Fracture: "+std::to_wstring(a.requiredBonds)+L" of "+std::to_wstring(a.eligibleBonds)+L" eligible bonds",ink,20,FW_BOLD);
+    b.text(20,114,L"Displace: "+std::to_wstring(a.requiredMoved)+L" of "+std::to_wstring(a.eligibleMovable)+L" movable target grains",ink,17);
+    b.text(20,142,L"Damage "+std::to_wstring(a.requiredGroups)+L" of "+std::to_wstring(a.eligibleGroups)+L" independent groups   |   "+std::to_wstring(a.seconds)+L" simulation seconds",ink,17);
+    const int c1=20,c2=b.w*39/100,c3=b.w*66/100;
+    b.text(c1,190,L"Target role",muted,15,FW_BOLD);
+    b.text(c2,190,L"Eligible bonds",muted,15,FW_BOLD);
+    b.text(c3,190,L"Movable grains",muted,15,FW_BOLD);
+    for(unsigned i=0;i<arcadeTargetCount;++i){
+        const int y=220+int(i)*38;const bool protect=int(i)==a.protectedIndex;
+        b.fill(14,y-4,b.w-28,33,RGB(32,43,46));
+        b.text(c1,y,L"Group "+std::to_wstring(i+1)+(protect?L" / PROTECT":a.bonds[i]?L" / target":L" / absent"),protect?green:ink,16,FW_BOLD);
+        b.text(c2,y,std::to_wstring(a.bonds[i]),ink,16);
+        b.text(c3,y,std::to_wstring(a.movable[i]),ink,16);
+    }
+    if(a.protectedIndex>=0)b.text(20,344,L"COLLATERAL LOSS AT "+std::to_wstring(a.protectedBondLoss)+L" broken bonds OR "+std::to_wstring(a.protectedMoveLoss)+L" moved grains",green,16,FW_BOLD);
+    b.text(20,376,L"Loose stock: "+std::to_wstring(a.looseStock)+L" grains (not counted as target displacement)",muted,15);
+    b.text(20,407,a.feasible?L"Census permits these thresholds; a successful drive is not guaranteed.":L"WARNING: native census cannot satisfy these thresholds.",a.feasible?ink:RGB(255,166,109),16);
+    b.text(20,438,L"Only a physical playtest establishes clearability.",muted,15);
+    b.text(20,b.h-37,L"V / Esc: return to exact unchanged staged layout",gold,16,FW_BOLD);
+}
 void renderWorkshop(Bitmap& b,const ArenaWorkshop& a,const std::wstring& shelf=L""){
+    if(a.contractBudget){renderWorkshopContractBudget(b,*a.contractBudget);return;}
     const WorkshopLayout layout(b.w,b.h);const int w=b.w,h=b.h,left=layout.left,cw=layout.cw,ph=layout.ph;
     const auto gold=RGB(242,194,118),muted=RGB(153,181,182),ink=RGB(226,235,232);
     b.clear(RGB(14,19,23));
     b.text(18,12,L"ARENA WORKSHOP",gold,25,FW_BOLD);
-    b.text(18,44,L"Click to cycle / drag to arrange",muted);
+    b.text(18,44,L"Click / drag   |   V contract budget",muted);
     b.text(18,61,shelf.empty()?L"PgUp/PgDn copies; L load":shelf,muted,12);
     b.text(left,38,L"Z undo "+std::to_wstring(a.undoCount())+L"   Y redo "+std::to_wstring(a.redoCount()),gold,14);
     const auto moving=a.movementRows();
@@ -529,6 +555,8 @@ struct Window {
         if(!workshop)return;
         auto& a=*workshop;
         if(a.drag){a.cancelDrag();if(k==VK_ESCAPE)return;}
+        if(a.contractBudget){if(k==VK_ESCAPE||k=='V')a.closeContractBudget();return;}
+        if(k=='V'){a.openContractBudget();return;}
         if(k==VK_ESCAPE||k=='T'){workshop.reset();release();return;}
         if(k==VK_RETURN){run.custom=a.draft;run.selectLevel(15);workshop.reset();release();top=false;return;}
         if(k==VK_UP)a.selectRow(-1);
@@ -850,6 +878,7 @@ LRESULT CALLBACK proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
         case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={800,540};return 0;}
         case WM_LBUTTONDOWN:
             if(v->workshop){
+                if(v->workshop->contractBudget)return 0;
                 RECT rc{};GetClientRect(wnd,&rc);
                 if(WorkshopLayout(rc.right,rc.bottom).press(*v->workshop,int(short(LOWORD(lp))),int(short(HIWORD(lp)))))SetCapture(wnd);
                 InvalidateRect(wnd,nullptr,FALSE);return 0;

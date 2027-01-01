@@ -56,7 +56,43 @@ static void groupCloneCheck() {
     require(edit.nudge(0,0,10)&&edit.draft.solids[0].z==-20&&edit.draft.solids[1].z==-20&&edit.draft.solids[4].z==-10&&edit.draft.solids[5].z==-10,"new group's future movement does not affect original");
     std::cout<<"Workshop independent assembly clone PASS: "<<before.pos.size()<<" -> "<<cloned.pos.size()<<" grains, "<<before.links.size()<<" -> "<<cloned.links.size()<<" bonds, 100 retained loose grains, fresh target 3\n";
 }
+static void workshopBudgetCheck(){
+    std::ifstream f("examples/gritbreak/switchyard.arena");
+    require(bool(f),"Switchyard available for actual start census");
+    ArenaWorkshop w(readArena(f));
+    const auto orig=w.draft;
+    const auto before=w.preview;
+    w.row=2;w.field=5;
+    w.openContractBudget();require(bool(w.contractBudget),"open read-only budget");
+    const auto b=*w.contractBudget;
+    ArcadeScore score;score.reset(before,false,false,false,orig.contract);
+    require(b.custom&&b.protectedIndex==2&&b.bonds==score.totalBonds&&b.movable==score.targetGrains&&b.eligibleBonds==score.total&&b.requiredBonds==score.required,"exact live score reset census");
+    require(b.eligibleGroups==2&&b.eligibleMovable==b.movable[0]+b.movable[1]&&b.requiredGroups==2&&b.requiredMoved==100&&b.seconds==60&&b.looseStock==4200&&b.feasible,"protected group excluded, authored time/groups and counted stock");
+    // Independent native census from actual source/pin and material eligibility.
+    std::array<unsigned,3> movable{},links{};
+    for(size_t i=0;i<before.pos.size();++i)if(before.source[i]>=arcadeTargetFirst&&before.source[i]<arcadeTargetFirst+3&&!(before.phase[i]&kFlagPinned))++movable[before.source[i]-arcadeTargetFirst];
+    for(const auto& l:before.links){const auto tag=before.source[l.a];if(tag>=arcadeTargetFirst&&tag<arcadeTargetFirst+3&&before.source[l.b]==tag&&before.mat[l.material].linkBreak>0&&!((before.phase[l.a]&kFlagPinned)&&(before.phase[l.b]&kFlagPinned)))++links[tag-arcadeTargetFirst];}
+    require(movable==b.movable&&links==b.bonds,"independent native position and link census");
+    require(b.protectedBondLoss==(links[2]+19)/20&&b.protectedMoveLoss==(movable[2]+9)/10&&b.requiredBonds==((links[0]+links[1])*12+99)/100,"independent exact rounded failure and required thresholds");
+    w.closeContractBudget();
+    require(!w.contractBudget&&w.row==2&&w.field==5&&w.undoCount()==0&&w.redoCount()==0&&w.preview.pos.size()==before.pos.size(),"close preserves exact editor selection/history");
+    std::ostringstream a,z;writeArena(a,orig);writeArena(z,w.draft);require(a.str()==z.str(),"inspection never changes recipe");
+    auto standard=orig.contract;standard.enabled=0;
+    auto s=workshopContractBudget(before,standard);require(!s.custom&&s.protectedIndex==-1&&s.eligibleGroups==3&&s.eligibleBonds==links[0]+links[1]+links[2]&&s.requiredBonds==(s.eligibleBonds*24+99)/100&&s.requiredMoved==100&&s.seconds==90&&s.protectedBondLoss==0,"standard timed optional thresholds ignore inactive custom guard");
+    auto impossible=orig.contract;impossible.groups=3;auto bad=workshopContractBudget(before,impossible);
+    require(!bad.feasible&&bad.requiredGroups==3&&bad.eligibleGroups==2,"warning uses actual available independent groups");
+    auto tooMany=orig.contract;tooMany.displaced=60000;require(!workshopContractBudget(before,tooMany).feasible,"impossible moved upper bound warning");
+    // Explicit contract change, undo and reopen recompute from fresh preview.
+    auto changed=w.draft;changed.contract.percent=20;
+    require(w.replace(changed),"ordinary staged contract edit");
+    w.openContractBudget();require(w.contractBudget->requiredBonds==(b.eligibleBonds*20+99)/100,"changed requirement visible");w.closeContractBudget();
+    require(w.undo(),"ordinary history untouched by inspection");
+    w.openContractBudget();require(w.contractBudget->requiredBonds==b.requiredBonds,"undo visible in reopened inspector");w.closeContractBudget();
+    std::cout<<"Workshop contract census PASS: "<<b.requiredBonds<<"/"<<b.eligibleBonds<<" bonds, "<<b.requiredMoved<<"/"<<b.eligibleMovable<<" movable, protected loss "<<b.protectedBondLoss<<" bonds or "<<b.protectedMoveLoss<<" grains, "<<b.looseStock<<" loose stock\n";
+}
 int main(int argc,char** argv) {
+    if(argc==2&&std::string_view(argv[1])=="--contract-budget"){workshopBudgetCheck();return 0;}
+    workshopBudgetCheck();
     groupCloneCheck();
     if(argc==2&&std::string_view(argv[1])=="--group-clone")return 0;
     {

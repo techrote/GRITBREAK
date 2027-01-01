@@ -40,11 +40,50 @@ inline std::vector<std::filesystem::path> workshopCopies(const std::filesystem::
     std::sort(files.begin(),files.end(),[](const auto&a,const auto&b){return workshopCopyNumber(a.filename().wstring())<workshopCopyNumber(b.filename().wstring());});
     return files;
 }
+// Read-only native start census. Use the same ArcadeScore reset implementation
+// as live play so an author sees real eligible bonds, not descriptor estimates.
+// A stock census is an upper bound, not a guarantee that a drive can clear it.
+struct WorkshopContractBudget {
+    std::array<unsigned,arcadeTargetCount> bonds{}, movable{};
+    int protectedIndex=-1;
+    unsigned eligibleBonds=0, eligibleMovable=0, eligibleGroups=0;
+    unsigned requiredBonds=0,requiredMoved=0,requiredGroups=0,seconds=0;
+    unsigned protectedBondLoss=0,protectedMoveLoss=0,looseStock=0;
+    bool custom=false, feasible=false;
+};
+inline WorkshopContractBudget workshopContractBudget(const Scene& scene,const ArenaContract& contract){
+    ArcadeScore start;
+    start.reset(scene,false,false,false,contract);
+    WorkshopContractBudget b;
+    b.custom=contract.enabled!=0;b.protectedIndex=start.protectedIndex();
+    b.bonds=start.totalBonds;b.movable=start.targetGrains;
+    b.eligibleBonds=start.total;b.requiredBonds=start.required;
+    b.requiredGroups=b.custom?unsigned(contract.groups):2u;
+    b.requiredMoved=b.custom?unsigned(contract.displaced):100u;
+    b.seconds=b.custom?unsigned(contract.seconds):unsigned(arcadeDuration);
+    b.looseStock=unsigned(std::count(scene.source.begin(),scene.source.end(),arcadeStockId));
+    for(unsigned i=0;i<arcadeTargetCount;++i){
+        if(int(i)==b.protectedIndex){
+            b.protectedBondLoss=isolationDamageLimit(b.bonds[i]);
+            b.protectedMoveLoss=isolationMoveLimit(b.movable[i]);
+        }else{
+            b.eligibleGroups+=b.bonds[i]>0;b.eligibleMovable+=b.movable[i];
+        }
+    }
+    b.feasible=b.requiredBonds>0&&b.requiredBonds<=b.eligibleBonds&&
+        b.requiredMoved<=b.eligibleMovable&&b.requiredGroups<=b.eligibleGroups&&
+        (b.protectedIndex<0||(b.protectedBondLoss>0&&b.protectedMoveLoss>0));
+    return b;
+}
 struct ArenaWorkshop {
     ArenaSpec draft;
     Scene preview;
     size_t row=0, field=0;
     std::string status="Staged only";
+    // Transient modal inspector; never serialized or part of geometry history.
+    std::optional<WorkshopContractBudget> contractBudget;
+    void openContractBudget(){contractBudget=workshopContractBudget(preview,draft.contract);}
+    void closeContractBudget(){contractBudget.reset();}
     // Ephemeral authoring scope, not a serialized arena property or physics state.
     // Only selected target solids can activate group movement; all matching source
     // objects translate together, including separated support pieces.
