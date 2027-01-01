@@ -90,7 +90,74 @@ static void workshopBudgetCheck(){
     w.openContractBudget();require(w.contractBudget->requiredBonds==b.requiredBonds,"undo visible in reopened inspector");w.closeContractBudget();
     std::cout<<"Workshop contract census PASS: "<<b.requiredBonds<<"/"<<b.eligibleBonds<<" bonds, "<<b.requiredMoved<<"/"<<b.eligibleMovable<<" movable, protected loss "<<b.protectedBondLoss<<" bonds or "<<b.protectedMoveLoss<<" grains, "<<b.looseStock<<" loose stock\n";
 }
+static void firstShiftCheck(){
+    ContractTour t; ArcadeScore score;
+    require(!firstShiftBrief(t,1,score,true,0).visible(),"legacy remains outside shift");
+    t.begin();
+    const Scene press=pressHall();score.reset(press,false);
+    auto b=firstShiftBrief(t,14,score,true,0);
+    require(b.state==ShiftState::Ready&&b.stage==1&&b.banked==0&&b.press&&b.remaining==arcadeDuration,"first shift paused press brief");
+    require(b.goals[0].required==score.required&&b.goals[1].required==2&&b.goals[2].required==100&&!b.goals[0].met(),"actual press goal numbers");
+    require(!t.accept(14,score,1)&&!firstShiftBrief(t,4,score,false,1).visible(),"no fake stage bank/wrong room");
+    std::vector<ParticleSample> sample;
+    for(size_t i=0;i<press.pos.size();++i){const auto q=press.pos[i];sample.push_back({uint32_t(i+1),{q.x,q.y,q.z},{},q.w,press.phase[i]&255u,press.source[i]});}
+    std::vector<uint32_t> bits((press.links.size()+31)/32);
+    auto hit=[&](unsigned group,unsigned limit){
+        const auto tag=arcadeTargetFirst+group;unsigned count=0;
+        for(size_t i=0;i<press.links.size()&&count<limit;++i){
+            const auto& l=press.links[i];
+            if(press.source[l.a]==tag&&press.source[l.b]==tag&&press.mat[l.material].linkBreak>0&&
+               !((press.phase[l.a]&kFlagPinned)&&(press.phase[l.b]&kFlagPinned))){
+                bits[i/32]|=(1u<<(i%32));++count;
+            }
+        }
+        return count;
+    };
+    require(hit(0,1)==1,"actual eligible first beam link");
+    score.observe(press,sample,bits,1);
+    b=firstShiftBrief(t,14,score,false,1);
+    require(b.state==ShiftState::Working&&b.next==ShiftNext::TouchGroups&&b.goals[1].current==1&&!b.goals[1].met()&&b.remaining==89,"actual first target feedback");
+    b=firstShiftBrief(t,14,score,true,1);
+    require(b.state==ShiftState::Paused&&b.next==ShiftNext::Resume,"pause preserves gate identity");
+    require(hit(1,1)==1,"actual second beam link");
+    score.observe(press,sample,bits,2);
+    b=firstShiftBrief(t,14,score,false,2);
+    require(b.next==ShiftNext::Fracture&&b.goals[1].met()&&!b.goals[0].met(),"actual two targets, fracture still incomplete");
+    hit(0,score.totalBonds[0]);hit(1,score.totalBonds[1]);
+    score.observe(press,sample,bits,3);
+    b=firstShiftBrief(t,14,score,false,3);
+    require(b.next==ShiftNext::Displace&&b.goals[0].met()&&!b.goals[2].met()&&!t.accept(14,score,3),"fracture alone cannot bank");
+    unsigned moved=0;
+    for(size_t i=0;i<sample.size()&&moved<100;++i)if(press.source[i]>=arcadeTargetFirst&&press.source[i]<arcadeTargetFirst+arcadeTargetCount&&!(press.phase[i]&kFlagPinned)){
+        sample[i].position.y+=arcadeMovedDistance+.01f;++moved;
+    }
+    require(moved==100,"actual target identity displacement fixture");
+    score.observe(press,sample,bits,4);
+    b=firstShiftBrief(t,14,score,false,4);
+    require(score.result==ArcadeResult::Cleared&&b.state==ShiftState::AwaitBank&&b.next==ShiftNext::Bank&&b.banked==0,"native observer clear, not yet banked");
+    require(t.accept(14,score,4)&&!t.accept(14,score,4),"first stamp committed once");
+    const Scene yard=arcadeYard();score.reset(yard,false);
+    b=firstShiftBrief(t,4,score,true,0);
+    require(b.stage==2&&!b.press&&b.banked==1&&b.seconds[0]==4&&b.goals[0].required==score.required&&b.goals[0].current==0,"fresh yard with press stamp retained");
+    require(b.goals[0].required==42178&&b.goals[1].required==2&&b.goals[2].required==100,"exact authored yard goals");
+    score.result=ArcadeResult::Expired;
+    b=firstShiftBrief(t,4,score,false,90);
+    require(b.state==ShiftState::Retry&&b.next==ShiftNext::Retry&&b.banked==1&&!t.accept(4,score,90),"expiry cannot bank and earlier stamp survives");
+    score.reset(yard,false);
+    score.broken=score.required;score.brokenBonds={score.required/2,score.required/2,0};score.movedGrains={100,0,0};
+    b=firstShiftBrief(t,4,score,false,7);
+    require(b.next==ShiftNext::Observe&&b.state==ShiftState::Working&&!t.accept(4,score,7),"HUD arithmetic cannot award native clear");
+    score.result=ArcadeResult::Cleared;
+    b=firstShiftBrief(t,4,score,false,7);
+    require(b.state==ShiftState::AwaitBank&&b.banked==1,"real cleared-state presentation before final stamp");
+    require(t.accept(4,score,7)&&!t.accept(4,score,7),"final bank once");
+    b=firstShiftBrief(t,4,score,true,7);
+    require(b.state==ShiftState::Complete&&b.next==ShiftNext::NewShift&&b.banked==2&&b.seconds[0]==4&&b.seconds[1]==7,"complete receipt exact accepted times");
+    t.cancel();require(!firstShiftBrief(t,4,score,true,7).visible(),"ordinary sandbox mode unaffected");
+    std::cout<<"First Shift contract presentation PASS: real authored press/yard goals, 20+ state and observer checks; no GPU\n";
+}
 int main(int argc,char** argv) {
+    if(argc==2&&std::string_view(argv[1])=="--first-shift"){firstShiftCheck();return 0;}
     if(argc==2&&std::string_view(argv[1])=="--contract-budget"){workshopBudgetCheck();return 0;}
     workshopBudgetCheck();
     groupCloneCheck();

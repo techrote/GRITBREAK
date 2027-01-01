@@ -227,6 +227,62 @@ const wchar_t* gateLabel(ReceiverGate gate){
     }
     return L"";
 }
+// First Shift foreground uses the same native score/observer as the existing
+// optional tour. Only the explanation and presentation differ from free play.
+void renderShiftHeader(Bitmap& b,const ShiftBrief& v){
+    const auto aqua=RGB(185,219,215),green=RGB(101,230,174);
+    const std::wstring title=v.state==ShiftState::Complete?L"FIRST SHIFT / TWO JOBS SIGNED OFF":
+        L"FIRST SHIFT / JOB "+std::to_wstring(v.stage)+L" OF 2: "+(v.press?L"PRESS CERTIFICATION":L"YARD CLEARANCE");
+    b.text(20,43,title,green,17,FW_BOLD);
+    b.text(20,64,v.state==ShiftState::Complete?L"Both contracts cleared. Beat the total time or choose any arena.":
+        v.press?L"Learn the press: crush both beams and move their fragments.":
+        L"Finish the shift: fracture two walls, displace debris, bank the job.",aqua,15);
+    b.text(20,84,v.state==ShiftState::Complete?L"G / R  New shift   1-4  Choose arena   F  Practice":
+        v.press?L"Enter start / pause   Hold Q lower   E lift   Tab survey   H bank   R retry":
+        L"Enter start / pause   WASD steer   Shift boost   Q/E lift   H bank   R retry",aqua,14);
+    b.text(20,104,L"JOB STAMPS  "+std::to_wstring(v.banked)+L"/2  |  G restart shift   1-4 arenas   F practice   T workshop",
+        RGB(205,221,221),13,FW_BOLD);
+}
+void renderShiftOutcome(Bitmap& b,const ShiftBrief& v,const Run& r,int y){
+    const auto green=RGB(101,230,174),gold=RGB(240,194,99),red=RGB(248,112,87),muted=RGB(154,183,185);
+    if(v.state==ShiftState::Complete){
+        b.text(20,y+8,L"SHIFT COMPLETE - TWO JOBS BANKED",green,20,FW_BOLD);
+        b.text(20,y+39,L"PRESS   "+decimal(v.seconds[0])+L" s     YARD   "+decimal(v.seconds[1])+L" s   |   TOTAL   "+
+            decimal(v.seconds[0]+v.seconds[1])+L" s",RGB(215,235,236),17,FW_BOLD);
+        b.text(20,y+72,L"G or R  Try for a faster shift  /  1-4  Other arenas  /  F  Practice",muted,14);
+        return;
+    }
+    const bool cleared=v.state==ShiftState::AwaitBank,failed=v.state==ShiftState::Retry;
+    std::wstring status=cleared?(v.stage==1?L"PRESS PASSED - H TO BANK & UNLOCK YARD":L"YARD PASSED - H TO BANK & FINISH SHIFT"):
+        failed?(r.arcade.result==ArcadeResult::Expired?L"TIME UP - R RETRY JOB":L"JOB INVALID - R RETRY"):
+        v.state==ShiftState::Ready?L"JOB READY - ENTER TO START":
+        v.state==ShiftState::Paused?L"JOB PAUSED - ENTER TO RESUME":L"COMPLETE ALL THREE JOB GATES";
+    b.text(20,y+8,status,cleared?green:failed?red:gold,20,FW_BOLD);
+    const int clockX=b.w-192, step=(clockX-24)/3, barW=step-12;
+    const std::array<const wchar_t*,3> labels{L"FRACTURE",L"TARGETS HIT",L"DEBRIS MOVED"};
+    for(int k=0;k<3;++k){
+        int x=20+k*step;const auto g=v.goals[size_t(k)];
+        b.text(x,y+36,std::wstring(labels[size_t(k)])+L" "+std::to_wstring(g.current)+L"/"+std::to_wstring(g.required),
+            g.met()?green:muted,13,FW_BOLD);
+        b.fill(x,y+57,barW,6,RGB(48,62,64));
+        const auto ratio=g.required?std::clamp(float(g.current)/g.required,0.f,1.f):0.f;
+        b.fill(x,y+57,int(barW*ratio),6,g.met()?green:gold);
+    }
+    b.text(clockX,y+36,L"TIME LEFT "+decimal(v.remaining)+L"s",v.remaining<15?red:muted,14,FW_BOLD);
+    b.text(clockX,y+54,L"JOBS "+std::to_wstring(v.banked)+L"/2 BANKED",green,13,FW_BOLD);
+    const wchar_t* hint=L"Enter to run the clock.";
+    switch(v.next){
+        case ShiftNext::Resume:hint=L"Enter to resume your job.";break;
+        case ShiftNext::TouchGroups:hint=v.press?L"Hold Q until the press contacts both beams.":L"Steer toward a different wall; use Shift for full impact.";break;
+        case ShiftNext::Fracture:hint=v.press?L"Keep lowering the press until the fracture gate is complete.":L"Reverse and line up another impact; lift to reach upper courses.";break;
+        case ShiftNext::Displace:hint=v.press?L"Continue crushing or raise and lower the press to move fragments.":L"Push broken target material out of its initial position.";break;
+        case ShiftNext::Observe:hint=L"All targets reached; waiting for native result.";break;
+        case ShiftNext::Bank:hint=v.stage==1?L"H accepts this real result and opens the next job.":L"H accepts the final result and shows your shift time.";break;
+        case ShiftNext::Retry:hint=L"R retries this job; banked work is retained.";break;
+        default:break;
+    }
+    b.text(20,y+77,hint,cleared?green:failed?red:muted,14);
+}
 void render(Bitmap& b,const Run& r,bool top,bool boost){
     const int w=b.w,h=b.h;
     b.clear(RGB(14,19,23));
@@ -306,6 +362,9 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
         b.text(x+8,14,i==1?L"1 SLUICE":i==2?L"2 NET":i==3?L"3 MUD":L"4 SMASH",RGB(185,219,215),12,FW_BOLD);
     }
     b.text(20,12,r.arcadeMode()?(r.level==16?L"GRITBREAK  /  ISOLATION WORKS":r.level==15?L"GRITBREAK  /  CUSTOM ARENA":r.level==14?L"GRITBREAK  /  PRESS HALL":r.level==13?L"GRITBREAK  /  CANTILEVER HALL":r.level==12?L"GRITBREAK  /  SCRAP BANK":r.level==11?L"GRITBREAK  /  SILO SPILL":r.level==10?L"GRITBREAK  /  TWIN BINS":r.level==9?L"GRITBREAK  /  TRIPWORKS":r.level==8?L"GRITBREAK  /  TRANSFER WORKS":L"GRITBREAK  /  ARCADE YARD"):r.driver.tailings?L"GRITBREAK  /  TAILINGS LOCK":r.driver.catchhouse?L"GRITBREAK  /  CATCHHOUSE":L"GRITBREAK  /  SLUICE VAULT",RGB(215,235,236),24,FW_BOLD);
+    const auto shift=firstShiftBrief(r.tour,r.level,r.arcade,r.paused,r.driver.elapsed);
+    if(shift.visible())renderShiftHeader(b,shift);
+    else {
     b.text(20,43,r.level==14?L"Q lower / E raise broad hydraulic platen    Tab survey view    Enter pause":L"WASD / arrows  Drive     Shift  Impact boost     Space  Brake     Tab  Survey view",RGB(154,183,185),15);
     b.text(20,64,r.arcadeMode()?L"Q / E  Lift   Enter  Pause   R  Reset   F  Free / contract   1-3 Legacy   4 Arcade":
         L"Q / E  Lower / raise ram     Enter  Pause     R  Restore     1-3 Legacy     4 Arcade     Esc  Exit",RGB(154,183,185),15);
@@ -319,12 +378,14 @@ void render(Bitmap& b,const Run& r,bool top,bool boost){
             (r.arcade.result==ArcadeResult::Cleared?L"H bank & continue":L"R retry stage");
         b.text(20,104,label,RGB(101,230,174),14,FW_BOLD);
     }
+    }
     if(r.level==9&&w>=990)b.text(w-515,84,L"Tripworks: lift Striker 53 cm",RGB(185,219,215),13);
     if(r.level==12&&w>=990)b.text(w-280,84,L"Sweep or bypass bank",RGB(185,219,215),13);
     if(r.level==11&&w>=990)b.text(w-320,84,L"Roller: raise slightly, drive left; withdraw",RGB(185,219,215),13);
     if(r.level==10&&w>=990)b.text(w-360,84,L"Twin Bins: lift Striker 53 cm; brake between bins",RGB(185,219,215),13);
     int y=h-100;
     b.fill(0,y,w,100,RGB(20,27,32));b.line({0,y},{w,y},RGB(62,82,88));
+    if(shift.visible()){renderShiftOutcome(b,shift,r,y);return;}
     if(r.arcadeMode()){
         const auto& ar=r.arcade;
         const auto state=ar.result;
@@ -1711,6 +1772,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR args,int show)try{
         v.run.custom=readArena(input);
         v.run.selectLevel(15);
     }else if(command.rfind(L"--arena",0)==0)throw std::runtime_error("Usage: --arena filename");
+    else if(command.empty())v.run.startTour(); // First Shift only for ordinary interactive launch.
     WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));cls.lpszClassName=L"GritbreakVault";
     if(!RegisterClassW(&cls))return 1;
     HWND wnd=CreateWindowExW(0,cls.lpszClassName,L"GRITBREAK - Demolition arenas (T: Workshop)",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1120,760,nullptr,nullptr,inst,&v);
