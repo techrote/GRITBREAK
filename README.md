@@ -74,3 +74,15 @@ Click on a solid or parcel in either the Plan/Depth or Front/Height panel to sel
 ### Direct transactional pointer drag
 
 Click and drag selected bounds in the Plan/Depth panel to move X/Z, or Front/Height to move X/Y. A cyan outline previews the integer-centimetre translation in both views; the original particles stay put until release. One validated release creates one undoable edit. An out-of-bounds/overlapping placement, release outside the original panel, Escape, focus loss or lost pointer capture cancels without changing the prior arena or history.
+
+### Persistent Workshop copy shelf
+
+The Workshop discovers ordinary `workshop-1.arena` through `workshop-999.arena` files in its working directory. PgUp/PgDn select an older/newer numbered copy; L stages the selected copy; S saves a new numbered copy without overwriting any older one. The selected filename appears above the inspector. A malformed file fails transactionally and does not destroy undo/redo or affect the current run. Enter still explicitly applies the validated native scene.
+
+### Two-stage demolition tour (G)
+
+G begins an optional session-local timed tour: crush Press Hall's two beams, then demolish Arcade Yard with the driving roster. H banks a physically cleared contract and explicitly stages the next room paused; H cannot advance an active, expired, invalid or free-smash contract. R retries the current room while retaining the already banked stage, or starts a fresh tour after completion. F or direct room selection exits the tour; G explicitly starts over. The tour reports two banked stages and total simulated clear duration; it never lowers native score requirements, replaces independent arenas, saves a fake record, or changes Workshop copies.
+
+
+### Silo salvage job
+Press K for a timed material-handling challenge using the Broad Roller in Silo Spill. Breach the gate, allow at least 100 original grains to settle in the apron, then brake in the marked blue zone before 12 simulated seconds. See the build guide for the physical witness. B still opens ordinary Silo Spill; G still starts the demolition tour.

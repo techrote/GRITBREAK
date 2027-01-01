@@ -1,6 +1,8 @@
 // GPL-3.0-only. CPU checks for authored geometry and game rules, not GPU physics.
 #include "gritbreak.h"
 #include "gritbreak_workshop.h"
+#include "gritbreak_tour.h"
+#include "gritbreak_salvage.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -14,6 +16,38 @@ static void require(bool ok,const char* why) {
     if (!ok) { std::cerr << why << '\n'; std::exit(1); }
 }
 int main() {
+    {
+        SalvageJob j; ArcadeScore a; a.freeSmash=true;a.siloRecoveryEnabled=true;a.stock=22000;
+        a.totalBonds[0]=1000;a.brokenBonds[0]=100;a.siloRecoveryCleared=true;a.siloRecovered=100;
+        j.begin();j.observe(a,1,.5f,0,0);require(j.result==SalvageResult::Active,"recovered not withdrawn");
+        j.observe(a,2,.6f,.2f,0);require(j.result==SalvageResult::Active,"withdrawn but moving");
+        a.siloRecovered=99;j.observe(a,3,.6f,0,0);require(j.result==SalvageResult::Active,"badge alone insufficient");
+        a.siloRecovered=100;a.brokenBonds[0]=99;j.observe(a,4,.6f,0,0);require(j.result==SalvageResult::Active,"gate threshold enforced");
+        a.brokenBonds[0]=100;j.observe(a,5,.6f,0,0);require(j.result==SalvageResult::Cleared,"actual stock and stopped exit clear");
+        j.observe(a,13,.6f,0,0);require(j.result==SalvageResult::Cleared,"terminal result stable");
+        j.reset();j.observe(a,13,.6f,0,0);require(j.result==SalvageResult::Expired,"late clear refused");
+        j.reset();j.observe(a,1,.6f,0,1);require(j.result==SalvageResult::Invalid,"bad native particles invalidate");
+        j.cancel();require(!j.active,"exit clears job");
+        std::cout<<"Silo salvage 9 checks passed\n";
+    }
+    {
+        ContractTour t; ArcadeScore s;
+        require(!t.accept(14,s,10),"inactive tour refuses");
+        t.begin();require(t.room()==14&&t.completed==0,"tour starts Press");
+        require(!t.accept(14,s,10),"active contract cannot bank");
+        s.result=ArcadeResult::Cleared;s.freeSmash=true;
+        require(!t.accept(14,s,10),"free-smash cannot bank");
+        s.freeSmash=false;
+        require(!t.accept(4,s,10)&&!t.accept(14,s,0)&&!t.accept(14,s,std::numeric_limits<float>::infinity()),"wrong room or invalid time refuses");
+        require(t.accept(14,s,1.5f)&&t.room()==4&&t.completed==1,"first stage accepted once");
+        require(!t.accept(14,s,1.5f)&&t.totalSeconds()==1.5f,"repeat cannot inflate");
+        s.result=ArcadeResult::Expired;require(!t.accept(4,s,90),"expired contract cannot bank");
+        s.result=ArcadeResult::Invalid;require(!t.accept(4,s,2),"invalid contract cannot bank");
+        s.result=ArcadeResult::Cleared;require(t.accept(4,s,12.5f)&&t.finished()&&t.totalSeconds()==14.f,"second stage commits exact total");
+        require(!t.accept(4,s,12.5f)&&t.totalSeconds()==14.f,"completed tour cannot duplicate");
+        t.cancel();require(!t.active&&t.completed==0&&t.totalSeconds()==0,"exit clears only tour receipt");
+        std::cout<<"Optional two-stage contract tour state passed\n";
+    }
     std::ifstream fixture("examples/gritbreak/relay-yard.arena");
     require(bool(fixture),"editable fixture missing");
     const auto author=readArena(fixture);
@@ -206,6 +240,10 @@ int main() {
     std::cout<<"Workshop orthographic picking and footprint rotations passed\n";
     }
     {
+    require(workshopCopyNumber(L"workshop-1.arena")==1&&workshopCopyNumber(L"workshop-10.arena")==10&&workshopCopyNumber(L"workshop-999.arena")==999,
+        "numbered shelf names parsed precisely");
+    for(const auto& name:{L"workshop-0.arena",L"workshop-03.arena",L"workshop-1000.arena",L"other.arena",L"workshop-2.arena.bak",L"workshop-3x.arena"})
+        require(!workshopCopyNumber(name),"noncanonical shelf name excluded");
     ArenaWorkshop drag(workshopStarter());
     const auto initial=drag.preview;
     const auto before=drag.draft.stock[1];

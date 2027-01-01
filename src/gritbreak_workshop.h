@@ -3,6 +3,8 @@
 #include "gritbreak.h"
 #include <algorithm>
 #include <deque>
+#include <filesystem>
+#include <string_view>
 #include <cmath>
 #include <optional>
 #include <sstream>
@@ -15,6 +17,28 @@ inline ArenaSpec workshopStarter(){
               {2,1,1,55,104,32,-5,5,32,24},{-1,3,2,100,18,3,-64,56,3,2}};
     a.stock={{1600,-24,0,-26,24,26},{1800,54,0,-29,92,29}};
     return a;
+}
+// Only this application's numbered copies are discoverable. Ignore unrelated files,
+ // noncanonical names and links. Numeric ordering remains correct beyond 9.
+inline int workshopCopyNumber(std::wstring_view name){
+    constexpr std::wstring_view prefix=L"workshop-", suffix=L".arena";
+    if(!name.starts_with(prefix)||!name.ends_with(suffix))return 0;
+    auto digits=name.substr(prefix.size(),name.size()-prefix.size()-suffix.size());
+    if(digits.empty()||digits.size()>3||digits.front()==L'0')return 0;
+    int n=0;for(auto c:digits){if(c<L'0'||c>L'9')return 0;n=n*10+int(c-L'0');}
+    return n;
+}
+inline std::vector<std::filesystem::path> workshopCopies(const std::filesystem::path& directory){
+    std::vector<std::filesystem::path> files;std::error_code ec;
+    std::filesystem::directory_iterator it(directory,ec),end;
+    for(;!ec&&it!=end;it.increment(ec)){
+        auto file=it->path();std::error_code typeError;
+        if(workshopCopyNumber(file.filename().wstring())&&
+           std::filesystem::is_regular_file(it->symlink_status(typeError))&&!typeError)files.push_back(file);
+    }
+    if(ec)return {};
+    std::sort(files.begin(),files.end(),[](const auto&a,const auto&b){return workshopCopyNumber(a.filename().wstring())<workshopCopyNumber(b.filename().wstring());});
+    return files;
 }
 struct ArenaWorkshop {
     ArenaSpec draft;
