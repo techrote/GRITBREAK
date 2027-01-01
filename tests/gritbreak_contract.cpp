@@ -175,6 +175,36 @@ int main() {
     require(!full.duplicate()&&full.preview.pos.size()==fullCount&&full.undoCount()==0&&full.redoCount()==0,
         "clone refuses actual grain budget without modifying staged source");
     std::cout<<"Workshop transforms: actual solid/stock nudge, clone, undo/redo and refusal contracts passed\n";
+    {
+    // Selection is orthographic and resolves overlap without a geometry/history change.
+    ArenaWorkshop pick(workshopStarter());
+    require(pick.selectAt(false,-.34f,-.06f)&&pick.row==1,"plan point selects first wall");
+    require(!pick.selectAt(false,-1.25f,.54f)&&pick.row==1&&pick.undoCount()==0,"empty click preserves choice and history");
+    // Add legal vertically separated copies for a genuinely overlapping top view.
+    auto stacked=workshopStarter();stacked.solids[0].ny=5;stacked.solids[0].y=5;
+    auto upper=stacked.solids[0];upper.y=70;stacked.solids.push_back(upper);
+    ArenaWorkshop overlap(stacked);
+    require(overlap.selectAt(false,-.34f,-.06f)&&overlap.row==1,"near projected wall first");
+    require(overlap.selectAt(false,-.34f,-.06f)&&overlap.row==stacked.solids.size(),"overlap cycles to upper wall");
+    require(overlap.selectAt(false,-.34f,-.06f)&&overlap.row==1&&overlap.undoCount()==0,"overlap wraps without edit");
+    require(overlap.selectAt(true,-.34f,.70f)&&overlap.row==stacked.solids.size(),"front distinguishes heights");
+    require(!pick.quarterTurn()&&pick.undoCount()==0&&identicalScene(pick.preview,custom),"overlapping rotation refuses");
+    require(pick.nudge(0,55,0),"clear elevated authoring position");
+    const auto raised=pick.preview;
+    require(pick.quarterTurn()&&pick.draft.solids[0].nx==28&&pick.draft.solids[0].nz==5&&
+        pick.preview.pos.size()==custom.pos.size()&&pick.preview.source==custom.source,"rotate changes solid footprint preserving count and role");
+    const auto turned=pick.preview;
+    require(pick.undo()&&identicalScene(pick.preview,raised)&&pick.redo()&&identicalScene(pick.preview,turned),"rotation exact undo redo");
+    // A wide rail whose turned footprint protrudes the chamber must refuse.
+    pick.row=4;require(!pick.quarterTurn()&&identicalScene(pick.preview,turned)&&pick.undoCount()==2,"invalid turn leaves history intact");
+    auto stock=workshopStarter();stock.stock[1]={100,110,0,28,130,38};
+    ArenaWorkshop parcel(stock);parcel.row=parcel.rows()-1;
+    require(parcel.quarterTurn()&&parcel.draft.stock[1].x==115&&parcel.draft.stock[1].hiX==125&&
+       parcel.draft.stock[1].z==23&&parcel.draft.stock[1].hiZ==43&&parcel.draft.stock[1].count==100,"finite non-square stock rotates around exact centre");
+    auto odd=stock;odd.stock[1].hiX=131;ArenaWorkshop refused(odd);refused.row=refused.rows()-1;
+    require(!refused.quarterTurn()&&!refused.undoCount(),"half-centimetre centre shift refused");
+    std::cout<<"Workshop orthographic picking and footprint rotations passed\n";
+    }
     auto rejected=[](std::string str){try{std::istringstream in(str);readArena(in);return false;}catch(const std::runtime_error&){return true;}};
     require(rejected(saved.str()+"solid 0 1 1 65 2 2 2 2 2 2\n"),"post-end records rejected");
     require(rejected("GRITARENA 2\nseed 73\nend\n"),"unsupported schema rejected");
